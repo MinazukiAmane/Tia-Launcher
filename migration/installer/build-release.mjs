@@ -99,7 +99,7 @@ try {
     const bundleRoot = join(root,'src-tauri/target/universal-apple-darwin/release/bundle')
     const app = await find(join(bundleRoot,'macos'),'.app')
     if (!official) execute('/usr/bin/codesign',['--force','--deep','--options','runtime','--timestamp=none','--sign','-',app])
-    execute('/usr/bin/lipo',['-verify_arch','x86_64','arm64',join(app,'Contents/MacOS/tia-patch-worker')])
+    execute('/usr/bin/lipo',[join(app,'Contents/MacOS/tia-patch-worker'),'-verify_arch','x86_64','arm64'])
     execute('/usr/bin/codesign',['--verify','--deep','--strict',app])
     if (official) { execute('/usr/bin/xcrun',['stapler','validate',app]); execute('/usr/sbin/spctl',['--assess','--type','execute',app]) }
     const dmgStage = join(root,'release/mac-dmg-stage')
