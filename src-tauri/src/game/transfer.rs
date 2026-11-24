@@ -135,6 +135,7 @@ async fn download_once(
         tokio::fs::remove_file(path).await?;
         offset = 0;
     }
+    super::space::ensure_available(path, part.size.saturating_sub(offset))?;
     let mut request = client.get(&part.url).header("Accept-Encoding", "identity");
     if offset > 0 {
         request = request.header("Range", format!("bytes={offset}-"));
@@ -171,6 +172,7 @@ async fn download_once(
     {
         bail!("The server returned an incorrect download size.")
     }
+    super::space::ensure_available(path, part.size.saturating_sub(offset))?;
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)

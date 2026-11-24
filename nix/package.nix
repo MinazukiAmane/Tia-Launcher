@@ -36,7 +36,7 @@ rustPlatform.buildRustPackage {
   buildAndTestSubdir = "src-tauri";
   nativeBuildInputs = [ pkg-config wrapGAppsHook3 makeWrapper ];
   buildInputs = [ gtk3 webkitgtk_4_1 libayatana-appindicator gst_all_1.gstreamer gst_all_1.gst-plugins-base gst_all_1.gst-plugins-good gst_all_1.gst-plugins-bad gst_all_1.gst-libav ];
-  cargoBuildFlags = [ "--bin" "tia-launcher" "--features" "tauri/custom-protocol" ];
+  cargoBuildFlags = [ "--bin" "tia-launcher" "--bin" "tia-patch-worker" "--features" "tauri/custom-protocol,patch-worker" ];
   cargoTestFlags = [ "--no-default-features" ];
   TAURI_CONFIG = builtins.readFile ../src-tauri/tauri.production.conf.json;
   preBuild = ''
@@ -48,6 +48,7 @@ rustPlatform.buildRustPackage {
   installPhase = ''
     runHook preInstall
     install -Dm755 target/${stdenv.hostPlatform.rust.rustcTarget}/$cargoBuildType/tia-launcher "$out/bin/tia-launcher"
+    install -Dm755 target/${stdenv.hostPlatform.rust.rustcTarget}/$cargoBuildType/tia-patch-worker "$out/bin/tia-patch-worker"
     mkdir -p "$out/lib/Tia Launcher"
     cp -r ${nativeRuntimes}/client-runtime ${nativeRuntimes}/game-runtime "$out/lib/Tia Launcher/"
     cp -r build/licenses "$out/lib/Tia Launcher/"

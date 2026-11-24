@@ -32,8 +32,10 @@ pub mod preferences;
 #[cfg(feature = "desktop")]
 pub mod startup_ack;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod package_update;
+#[cfg(windows)]
+pub mod windows_update;
 
 pub mod system_package;
 
@@ -54,3 +56,7 @@ pub mod unix_update;
 pub mod placement;
 #[cfg(all(target_os="linux",feature="desktop"))]
 pub mod overlay_linux;
+
+pub mod installer;
+#[cfg(feature = "desktop")]
+pub mod installer_desktop;

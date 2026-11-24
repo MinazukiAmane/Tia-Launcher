@@ -1,8 +1,13 @@
-use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -129,7 +134,9 @@ pub fn install_pacman(
     version: &str,
 ) -> Result<()> {
     use tauri::Manager;
-    let executable = std::env::current_exe()?;
+    let launcher = std::env::current_exe()?;
+    let updater = launcher.with_file_name("tia-updater");
+    let executable = if updater.is_file() { updater } else { launcher };
     system_executable(&executable)?;
     let config: serde_json::Value = serde_json::from_str(include_str!("../native-updates.json"))?;
     verify(
@@ -157,14 +164,19 @@ pub fn install_pacman(
             version: version.into(),
         })?,
     )?;
-    let status = std::process::Command::new("/usr/bin/pkexec")
+    let output = std::process::Command::new("/usr/bin/pkexec")
         .arg(executable)
         .arg("--install-signed-package")
         .arg(request)
-        .status()
+        .output()
         .context("Install polkit to update this package from the launcher")?;
-    if !status.success() {
-        bail!("The update was canceled or could not finish. Your installed launcher has been kept.")
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "Package update failed ({}): {}",
+            output.status,
+            detail.trim()
+        )
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 import { userError } from '../userErrors'
 import { t } from '../i18n'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export function UpdateWindow(): React.JSX.Element | null {
   const [versionStatus, setVersionStatus] = useState<'checking' | 'current' | 'required' | 'failed'>('checking')
@@ -13,28 +13,29 @@ export function UpdateWindow(): React.JSX.Element | null {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
 
-  async function onRestartAndInstall(): Promise<void> {
-    setErrorMessage(null)
-    try {
-      await window.csore.quitAndInstallUpdate()
-    } catch (err) {
-      setErrorMessage(userError(err, 'update'))
-    }
-  }
+  const [installing, setInstalling] = useState(false)
+  const updating = useRef(false)
 
-  async function onStartDownload(): Promise<void> {
+  async function confirmUpdate(): Promise<void> {
+    if (updating.current) return
+    updating.current = true
     const retry = errorMessage !== null
     setErrorMessage(null)
-    setDownloading(true)
-    setProgress(0)
-    setDetail(null)
     try {
-      await window.csore.startUpdateDownload(retry)
+      if (!downloaded) {
+        setDownloading(true)
+        setProgress(0)
+        setDetail(null)
+        await window.csore.startUpdateDownload(retry)
+      }
+      setInstalling(true)
+      await window.csore.quitAndInstallUpdate()
     } catch (error) {
       setErrorMessage(userError(error, 'update'))
+    } finally {
+      updating.current = false
+      setInstalling(false)
       setDownloading(false)
-      setProgress(null)
-      setDetail(null)
     }
   }
 
@@ -70,7 +71,6 @@ export function UpdateWindow(): React.JSX.Element | null {
     })
     const unsubDownloaded = window.csore.onUpdateDownloaded(() => {
       setDownloaded(true)
-      setDownloading(false)
       setErrorMessage(null)
     })
     const unsubError = window.csore.onUpdateError((message) => {
@@ -111,46 +111,26 @@ export function UpdateWindow(): React.JSX.Element | null {
   return (
     <div role="dialog" aria-modal="true" aria-label={t("Launcher update required")} className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/95 text-white"><div className="w-96 rounded-lg border border-white/10 bg-zinc-900 p-6 shadow-xl">
       <p className="mb-3 text-lg font-semibold">{t("Launcher update required")}</p>
-      {!downloaded ? (
-        <>
-          <p className="text-sm">{t('A new launcher version ({version}) is available.', { version: available.version })}</p>
-          {downloading ? (
-            <div role="status" className="mt-2 text-xs text-white/60">
-              <p>{progress !== null && progress >= 100 ? t("Preparing update…") : t('Downloading… {percent}%', { percent: Math.round(progress ?? 0) })}</p>
-              {detail && detail.total > 0 && <p className="mt-1">
-                {(detail.transferred / 1048576).toFixed(1)} / {(detail.total / 1048576).toFixed(1)} MB
-                {' · '}{now - detail.updatedAt > 5000 ? '—' : (detail.bytesPerSecond / 1048576).toFixed(1)} MB/s
-              </p>}
-              {detail && now - detail.updatedAt >= 30000 && <p className="mt-1">
-                {t("Waiting for the network or processing local update files…")}
-                </p>}
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => { void onStartDownload() }}
-              className="mt-2 rounded bg-yellow-400 px-3 py-1 text-sm font-medium text-black hover:bg-yellow-300"
-            >
-              {errorMessage ? t("Retry download") : t("Update now")}
-            </button>
-          )}
-        </>
+      <p className="text-sm">{t('A new launcher version ({version}) is available.', { version: available.version })}</p>
+      {installing ? (
+        <p role="status" className="mt-2 text-xs text-white/60">{t('Installing update and restarting…')}</p>
+      ) : downloading ? (
+        <div role="status" className="mt-2 text-xs text-white/60">
+          <p>{progress !== null && progress >= 100 ? t("Preparing update…") : t('Downloading… {percent}%', { percent: Math.round(progress ?? 0) })}</p>
+          {detail && detail.total > 0 && <p className="mt-1">
+            {(detail.transferred / 1048576).toFixed(1)} / {(detail.total / 1048576).toFixed(1)} MB
+            {' · '}{now - detail.updatedAt > 5000 ? '—' : (detail.bytesPerSecond / 1048576).toFixed(1)} MB/s
+          </p>}
+          {detail && now - detail.updatedAt >= 30000 && <p className="mt-1">{t("Waiting for the network or processing local update files…")}</p>}
+        </div>
       ) : (
-        <>
-          <p className="text-sm">{t("Update downloaded.")}</p>
-          <button
-            type="button"
-            onClick={() => {
-              onRestartAndInstall()
-            }}
-            className="mt-2 rounded bg-yellow-400 px-3 py-1 text-sm font-medium text-black hover:bg-yellow-300"
-          >
-            {t("Restart & install")}
-            </button>
-        </>
+        <button type="button" onClick={() => { void confirmUpdate() }}
+          className="mt-2 rounded bg-yellow-400 px-3 py-1 text-sm font-medium text-black hover:bg-yellow-300">
+          {errorMessage ? t('Retry') : t('Update now')}
+        </button>
       )}
       {errorMessage && <p role="alert" className="mt-2 text-xs text-red-400">{t(errorMessage)}</p>}
-      <button type="button" className="mt-3 text-sm text-white/60" onClick={() => { void window.csore.closeWindow() }}>{t("Close launcher")}</button>
+      <button type="button" className="mt-3 text-sm text-white/60" disabled={installing || downloading} onClick={() => { void window.csore.closeWindow() }}>{t("Close launcher")}</button>
       </div>
     </div>
   )

@@ -28,11 +28,22 @@ pub struct Engine {
     recent: Mutex<HashMap<String, (Instant, Info)>>,
     unavailable: Mutex<HashMap<String, Instant>>,
     pub resources: PathBuf,
+    pub(crate) patch_worker: Option<PathBuf>,
     pub runtime_checked: Mutex<HashMap<PathBuf, String>>,
 }
 impl Engine {
     pub fn new(store: Arc<Mutex<Store>>, api: String, resources: PathBuf) -> Result<Arc<Self>> {
-        Self::with_keys(store, api, resources, manifest::pinned_keys()?)
+        let mut engine = Self::with_keys(store, api, resources, manifest::pinned_keys()?)?;
+        let launcher = std::env::current_exe()?;
+        let worker_name = if cfg!(windows) {
+            "Tia Patcher.exe"
+        } else {
+            "tia-patch-worker"
+        };
+        let worker = launcher.with_file_name(worker_name);
+        let executable = if worker.is_file() { worker } else { launcher };
+        Arc::get_mut(&mut engine).unwrap().patch_worker = Some(executable);
+        Ok(engine)
     }
     pub fn with_keys(
         store: Arc<Mutex<Store>>,
@@ -63,6 +74,7 @@ impl Engine {
             recent: Mutex::new(HashMap::new()),
             unavailable: Mutex::new(HashMap::new()),
             resources,
+            patch_worker: None,
             runtime_checked: Mutex::new(HashMap::new()),
         }))
     }
@@ -530,6 +542,11 @@ impl Engine {
         target: &Manifest,
         progress: Progress,
     ) -> Result<()> {
+        let packages: Vec<_> = version.game_pkgs.iter().chain(&version.audio_pkgs).cloned().collect();
+        let canonical = target.files.iter().any(|file| file.path == "Bin/renderer.dll");
+        let files: Vec<_> = target.files.iter().filter(|file| !verify::ignored(&file.path, &game.biz, canonical)).cloned().collect();
+        let required = super::space::installation_budget(root, &files, &packages)?;
+        super::space::ensure_available(root, required)?;
         let scope = paths::scope(root)?;
         let key = checkpoint_key(version);
         let checkpoint = self.store.lock().unwrap().get(&scope, "checkpoint")?;
@@ -632,18 +649,23 @@ impl Engine {
         let biz = game.biz.clone();
         let files = target.files.clone();
         let old = old.to_vec();
-        let cache = tokio::task::spawn_blocking(move || {
-            archive::patch(
-                &parts,
-                &directory,
-                &biz,
-                &files,
-                &old,
-                &engine.control,
-                &progress,
-            )
-        })
-        .await??;
+        let cache = if let Some(executable) = &self.patch_worker {
+            let stage = archive::Stage::new(root)?;
+            let job = super::patch_worker::Job {
+                parts, root: directory, game: biz, target: files, old, stage: stage.0.clone(),
+            };
+            let prepared = super::patch_worker::prepare(executable, &job, &self.control, &progress).await?;
+            self.control.check()?;
+            tokio::task::spawn_blocking(move || {
+                archive::commit_patch(&job.root, &job.target, &stage.0, prepared, Some(&engine.store))
+            }).await??
+        } else {
+            tokio::task::spawn_blocking(move || {
+                archive::patch_with_store(
+                    &parts, &directory, &biz, &files, &old, &engine.control, &progress, Some(&engine.store),
+                )
+            }).await??
+        };
         self.save_cache(root, cache)?;
 
         Ok(())
@@ -755,6 +777,7 @@ impl Engine {
         game: &Definition,
         progress: Progress,
     ) -> Result<()> {
+        super::transaction::recover(root, &self.store)?;
         let info = self.metadata(&game.biz, false).await?;
         super::policy::enforce(&info.main.required_client_version)?;
         let version = info.main.major.context("No game version is published")?;
@@ -794,17 +817,23 @@ impl Engine {
                 )
                 .await
             {
-                if error.is::<archive::WrongBase>() && target.repair_supported {
-                    self.repair_inner(root, game, &target, progress.clone())
-                        .await?
+                if error.is::<archive::WrongBase>() {
+                    if target.repair_supported {
+                        self.repair_inner(root, game, &target, progress.clone()).await?
+                    } else {
+                        self.fresh(root, game, &version, &target, progress.clone()).await?
+                    }
                 } else {
                     return Err(error);
                 }
             }
         } else if let Some(state) = state.as_ref().filter(|s| s.version == version.version) {
             if state.needs_repair {
-                self.repair_inner(root, game, &target, progress.clone())
-                    .await?
+                if target.repair_supported {
+                    self.repair_inner(root, game, &target, progress.clone()).await?
+                } else {
+                    self.fresh(root, game, &version, &target, progress.clone()).await?
+                }
             }
         } else if let Some(patch) = state
             .as_ref()
@@ -854,9 +883,12 @@ impl Engine {
                             )
                             .await
                         {
-                            if error.is::<archive::WrongBase>() && target.repair_supported {
-                                self.repair_inner(root, game, &target, progress.clone())
-                                    .await?
+                            if error.is::<archive::WrongBase>() {
+                                if target.repair_supported {
+                                    self.repair_inner(root, game, &target, progress.clone()).await?
+                                } else {
+                                    self.fresh(root, game, &version, &target, progress.clone()).await?
+                                }
                             } else {
                                 return Err(error);
                             }
@@ -888,6 +920,7 @@ impl Engine {
     ) -> Result<OperationResult> {
         let _operation = self.control.acquire()?;
         let result = async {
+            super::transaction::recover(root, &self.store)?;
             let info = self.metadata(&game.biz, false).await?;
             super::policy::enforce(&info.main.required_client_version)?;
             let state = self.state_or_adopt(root, game).await?;

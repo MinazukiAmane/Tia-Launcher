@@ -1,3 +1,4 @@
+pub mod patch_worker;
 pub mod archive;
 pub mod delta;
 pub mod engine;
@@ -9,6 +10,8 @@ pub mod policy;
 pub mod predownload;
 pub mod runtime;
 pub mod transfer;
+pub mod transaction;
+pub mod space;
 pub mod verify;
 use anyhow::{Result, bail};
 use std::sync::{

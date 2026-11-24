@@ -10,9 +10,14 @@ export async function stageLinuxPackage({binary,directory,version,kind='pacman',
  if(!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?(?:\+[A-Za-z0-9.]+)?$/.test(version)||!['pacman','nix'].includes(kind))throw new Error('Invalid native Linux package configuration.')
  const resources=join(directory,'usr/lib/Tia Launcher')
  await mkdir(join(directory,'usr/bin'),{recursive:true})
- await copyFile(resolve(binary),join(directory,'usr/bin/tia-launcher'))
- await chmod(join(directory,'usr/bin/tia-launcher'),0o755)
- if(strip)execFileSync('strip',['--strip-debug',join(directory,'usr/bin/tia-launcher')])
+ const tools=kind==='pacman'?['tia-patch-worker','tia-updater']:['tia-patch-worker']
+ for(const name of ['tia-launcher',...tools]){
+  const source=name==='tia-launcher'?resolve(binary):join(dirname(resolve(binary)),name)
+  const destination=join(directory,'usr/bin',name)
+  await copyFile(source,destination)
+  await chmod(destination,0o755)
+  if(strip)execFileSync('strip',['--strip-debug',destination])
+ }
  for(const [destination,source]of assets){const path=join(resources,destination);await mkdir(dirname(path),{recursive:true});await copyFile(join(root,source),path)}
  await writeFile(join(resources,'package-type'),kind+'\n')
  await mkdir(join(directory,'usr/share/applications'),{recursive:true})

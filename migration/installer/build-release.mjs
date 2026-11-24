@@ -29,6 +29,24 @@ async function find(directory, suffix) {
   if (names.length !== 1) throw new Error(`Expected one ${suffix} artifact in ${directory}.`)
   return join(directory,names[0])
 }
+async function patcherConfig() {
+  const base = join(root, 'release/native-tools/tia-patch-worker')
+  await mkdir(dirname(base), { recursive: true })
+  const cargo = ['build', '--release', '--manifest-path', 'src-tauri/Cargo.toml', '--no-default-features']
+  if (platform === 'linux') {
+    execute('cargo', [...cargo, '--features', 'patch-worker,updater-helper', '--bin', 'tia-patch-worker', '--bin', 'tia-updater'])
+    const target = execFileSync('rustc', ['--print', 'host-tuple'], { cwd: root, encoding: 'utf8' }).trim()
+    await copyFile(join(root, 'src-tauri/target/release/tia-patch-worker'), `${base}-${target}`)
+  } else {
+    const targets = ['x86_64-apple-darwin', 'aarch64-apple-darwin']
+    for (const target of targets) {
+      execute('cargo', [...cargo, '--target', target, '--features', 'patch-worker', '--bin', 'tia-patch-worker'])
+      await copyFile(join(root, `src-tauri/target/${target}/release/tia-patch-worker`), `${base}-${target}`)
+    }
+    execute('/usr/bin/lipo', ['-create', ...targets.map(target => `${base}-${target}`), '-output', `${base}-universal-apple-darwin`])
+  }
+  return JSON.stringify({ bundle: { externalBin: [base] } })
+}
 const originals = new Map()
 async function replace(path, transform) {
   const original = await readFile(path,'utf8'); originals.set(path,original)
@@ -58,28 +76,30 @@ try {
     execute('powershell',['-NoProfile','-File','migration/windows/prepare-webview2.ps1'])
     cli('build','--no-bundle','--ci',...config)
     execute('cargo',['build','--release','--manifest-path','src-tauri/Cargo.toml','--no-default-features','--features','migration-helper','--bin','tia-migration-helper'])
+    execute('cargo',['build','--release','--manifest-path','src-tauri/Cargo.toml','--no-default-features','--features','windows-tools','--bin','tia-patch-worker','--bin','tia-updater'])
     migrationInstaller = await buildWindowsPackage({binary:join(root,'src-tauri/target/release/tia-launcher.exe'),output:join(root,'release/windows'),version})
     migrationInstaller = await artifact(migrationInstaller,`Tia-Launcher-${version}-win-x64.exe`,['windows-x86_64'],'latest.yml')
     helper = join(root,'src-tauri/target/release/tia-migration-helper.exe')
     platforms = ['windows-x64']; feed = 'latest.yml'; bridgeTargets = Platform.WINDOWS.createTarget('nsis',Arch.x64)
   } else if (platform === 'linux') {
-    if(!bridgeOnly)cli('build','--bundles','appimage,deb','--ci',...config,'--config','src-tauri/tauri.linux.conf.json')
+    if(!bridgeOnly)cli('build','--bundles','appimage,deb','--ci',...config,'--config','src-tauri/tauri.linux.conf.json','--config',await patcherConfig())
     execute('cargo',['build','--release','--manifest-path','src-tauri/Cargo.toml','--no-default-features','--features','migration-helper','--bin','tia-migration-helper'])
     migrationInstaller = await artifact(bridgeOnly?join(root,`release/existing-native/Tia-Launcher-${version}-linux-x86_64.AppImage`):await find(join(root,'src-tauri/target/release/bundle/appimage'),'.AppImage'),`Tia-Launcher-${version}-linux-x86_64.AppImage`,['linux-x86_64'],'latest-linux.yml')
     await artifact(bridgeOnly?join(root,`release/existing-native/Tia-Launcher-${version}-linux-amd64.deb`):await find(join(root,'src-tauri/target/release/bundle/deb'),'.deb'),`Tia-Launcher-${version}-linux-amd64.deb`,['linux-x86_64-deb'])
     await artifact(bridgeOnly?join(root,`release/existing-native/Tia-Launcher-${version}-linux-x64.pacman`):await buildLinuxPackage({binary:join(root,'src-tauri/target/release/tia-launcher'),output:join(root,'release/linux'),version}),`Tia-Launcher-${version}-linux-x64.pacman`,['linux-x86_64-pacman'])
     helper = join(root,'src-tauri/target/release/tia-migration-helper')
-    execute('python3',['migration/installer/check-linux-abi.py',helper,...(!bridgeOnly?[join(root,'src-tauri/target/release/tia-launcher')]:[])])
+    execute('python3',['migration/installer/check-linux-abi.py',helper,...(!bridgeOnly?[join(root,'src-tauri/target/release/tia-launcher'),join(root,'src-tauri/target/release/tia-patch-worker'),join(root,'src-tauri/target/release/tia-updater')]:[])])
     platforms = ['linux-x64']; feed = 'latest-linux.yml'; bridgeTargets = Platform.LINUX.createTarget(['AppImage','deb','pacman'],Arch.x64)
   } else {
     const official = process.env.TIA_OFFICIAL_MACOS === '1'
     if (official && (!process.env.APPLE_SIGNING_IDENTITY || !process.env.APPLE_API_KEY || !process.env.APPLE_API_KEY_ID || !process.env.APPLE_API_ISSUER)) throw new Error('Official macOS releases require Developer ID and notarization credentials.')
     if (!official) for (const name of ['APPLE_SIGNING_IDENTITY','APPLE_CERTIFICATE','APPLE_CERTIFICATE_PASSWORD','APPLE_API_KEY','APPLE_API_KEY_ID','APPLE_API_ISSUER']) delete process.env[name]
     const identity = official ? process.env.APPLE_SIGNING_IDENTITY : null
-    cli('build','--target','universal-apple-darwin','--bundles','app','--ci',...config,'--config','src-tauri/tauri.macos.conf.json','--config',JSON.stringify({bundle:{macOS:{signingIdentity:identity}}}))
+    cli('build','--target','universal-apple-darwin','--bundles','app','--ci',...config,'--config','src-tauri/tauri.macos.conf.json','--config',JSON.stringify({bundle:{macOS:{signingIdentity:identity}}}),'--config',await patcherConfig())
     const bundleRoot = join(root,'src-tauri/target/universal-apple-darwin/release/bundle')
     const app = await find(join(bundleRoot,'macos'),'.app')
     if (!official) execute('/usr/bin/codesign',['--force','--deep','--options','runtime','--timestamp=none','--sign','-',app])
+    execute('/usr/bin/lipo',['-verify_arch','x86_64','arm64',join(app,'Contents/MacOS/tia-patch-worker')])
     execute('/usr/bin/codesign',['--verify','--deep','--strict',app])
     if (official) { execute('/usr/bin/xcrun',['stapler','validate',app]); execute('/usr/sbin/spctl',['--assess','--type','execute',app]) }
     const dmgStage = join(root,'release/mac-dmg-stage')

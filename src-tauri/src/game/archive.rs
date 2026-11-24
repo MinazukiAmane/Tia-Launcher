@@ -123,6 +123,7 @@ fn copy_verified(
     control: &Control,
     mut on_bytes: impl FnMut(u64),
 ) -> Result<()> {
+    super::space::ensure_available(path, expected.size)?;
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -240,6 +241,48 @@ pub fn patch(
     control: &Control,
     progress: &Progress,
 ) -> Result<Cache> {
+    patch_with_store(
+        parts, root, game, target, old_files, control, progress, None,
+    )
+}
+pub fn patch_with_store(
+    parts: &[PathBuf],
+    root: &Path,
+    game: &str,
+    target: &[ManifestFile],
+    old_files: &[super::model::InstalledFile],
+    control: &Control,
+    progress: &Progress,
+    store: Option<&std::sync::Arc<std::sync::Mutex<crate::store::Store>>>,
+) -> Result<Cache> {
+    if let Some(store) = store {
+        super::transaction::recover(root, store)?;
+    }
+    let stage = Stage::new(root)?;
+    let prepared = prepare_patch(
+        parts, root, game, target, old_files, control, progress, &stage.0,
+    )?;
+    control.check()?;
+    commit_patch(root, target, &stage.0, prepared, store)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PreparedPatch {
+    staged: Vec<(String, usize)>,
+    removed: Vec<PathBuf>,
+    cache: Cache,
+}
+
+pub(crate) fn prepare_patch(
+    parts: &[PathBuf],
+    root: &Path,
+    game: &str,
+    target: &[ManifestFile],
+    old_files: &[super::model::InstalledFile],
+    control: &Control,
+    progress: &Progress,
+    stage: &Path,
+) -> Result<PreparedPatch> {
     let mut zip = checked_zip(PartsReader::open(parts)?)?;
     let mut bytes = Vec::new();
     {
@@ -293,7 +336,60 @@ pub fn patch(
             _ => bail!("Unknown patch operation."),
         }
     }
-    let stage = Stage::new(root)?;
+    let mut observed = BTreeMap::new();
+    let mut stamps = BTreeMap::new();
+    let mut required = 0u64;
+    let mut largest_delta = 0u64;
+    for entry in &manifest.entries {
+        control.check()?;
+        if entry.action == "removed" || verify::ignored(&entry.path, game, canonical) {
+            continue;
+        }
+        let path = paths::within(root, &entry.path)?;
+        let actual = if path.is_file() {
+            let before = verify::stamp(&path)?;
+            let hash = super::transfer::md5_file(&path)?;
+            if verify::stamp(&path)? != before {
+                bail!("A game file changed while preparing the patch. Close the game and retry.");
+            }
+            stamps.insert(entry.path.clone(), before);
+            Some(hash)
+        } else {
+            None
+        };
+        let expected = allowed[entry.path.as_str()];
+        let complete = actual
+            .as_ref()
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(&expected.md5))
+            && path.metadata()?.len() == expected.size;
+        if !complete {
+            required = required
+                .checked_add(expected.size)
+                .context("Patch size overflow")?;
+            if entry.action == "modified" {
+                if !entry.old_md5.as_ref().is_some_and(|md5| {
+                    actual
+                        .as_ref()
+                        .is_some_and(|hash| hash.eq_ignore_ascii_case(md5))
+                }) {
+                    return Err(WrongBase.into());
+                }
+                let delta =
+                    zip.by_name(entry.delta_file.as_deref().context("Missing delta path")?)?;
+                if delta.size() > 1024 * 1024 * 1024 {
+                    bail!("The compressed patch is too large.");
+                }
+                largest_delta = largest_delta.max(delta.size());
+            }
+        }
+        observed.insert(entry.path.clone(), actual);
+    }
+    super::space::ensure_available(
+        root,
+        required
+            .checked_add(largest_delta)
+            .context("Patch size overflow")?,
+    )?;
     let mut staged = Vec::new();
     let mut removed = Vec::new();
     let mut cache = Cache::new();
@@ -309,7 +405,27 @@ pub fn patch(
             continue;
         }
         let expected = allowed[entry.path.as_str()];
-        let staged_path = stage.0.join(format!("file-{index}"));
+        let actual = observed.remove(&entry.path).flatten();
+        if actual
+            .as_ref()
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(&expected.md5))
+            && path.metadata()?.len() == expected.size
+        {
+            let stamp = verify::stamp(&path)?;
+            if stamps.get(&entry.path) != Some(&stamp) {
+                bail!("A game file changed while preparing the patch. Close the game and retry.");
+            }
+            cache.insert(
+                entry.path.clone(),
+                Cached {
+                    md5: expected.md5.clone(),
+                    stamp,
+                },
+            );
+            progress("applying_patch", index as u64 + 1, total);
+            continue;
+        }
+        let staged_path = stage.join(format!("file-{index}"));
         if entry.action == "added" {
             let mut data = zip.by_name(&entry.path)?;
             if data.size() != expected.size {
@@ -317,15 +433,15 @@ pub fn patch(
             }
             copy_verified(&mut data, &staged_path, expected, control, |_| {})?;
         } else {
-            let old_matches = path.is_file()
-                && entry.old_md5.as_ref().is_some_and(|md5| {
-                    super::transfer::md5_file(&path)
-                        .is_ok_and(|digest| digest.eq_ignore_ascii_case(md5))
-                });
+            let old_matches = entry.old_md5.as_ref().is_some_and(|md5| {
+                actual
+                    .as_ref()
+                    .is_some_and(|digest| digest.eq_ignore_ascii_case(md5))
+            });
             if !old_matches {
                 return Err(WrongBase.into());
             }
-            let delta_path = stage.0.join("delta.bsdiff");
+            let delta_path = stage.join("delta.bsdiff");
             {
                 let mut data =
                     zip.by_name(entry.delta_file.as_deref().context("Missing delta path")?)?;
@@ -342,27 +458,50 @@ pub fn patch(
                 bail!("The patched file failed verification.")
             }
         }
-        staged.push((entry.path.clone(), staged_path));
+        staged.push((entry.path.clone(), index));
         progress("applying_patch", index as u64 + 1, total);
     }
     control.check()?;
-    for path in removed {
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
-    }
-    for (relative, source) in staged {
-        let destination = paths::within(root, &relative)?;
-        paths::ensure_directory(destination.parent().unwrap())?;
-        paths::within(root, &relative)?;
-        paths::replace(&source, &destination)?;
+    Ok(PreparedPatch {
+        staged,
+        removed,
+        cache,
+    })
+}
+
+pub(crate) fn commit_patch(
+    root: &Path,
+    target: &[ManifestFile],
+    stage: &Path,
+    prepared: PreparedPatch,
+    store: Option<&std::sync::Arc<std::sync::Mutex<crate::store::Store>>>,
+) -> Result<Cache> {
+    let PreparedPatch {
+        staged,
+        removed,
+        mut cache,
+    } = prepared;
+    let allowed: BTreeMap<_, _> = target
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    let mut replacements = Vec::with_capacity(staged.len());
+    for (name, index) in staged {
+        let expected = allowed.get(name.as_str()).context("Unknown patch output")?;
+        let file = paths::within(stage, &format!("file-{index}"))?;
+        let stamp = verify::stamp(&file)?;
         cache.insert(
-            relative.clone(),
+            name.clone(),
             Cached {
-                md5: allowed[relative.as_str()].md5.clone(),
-                stamp: verify::stamp(&destination)?,
+                md5: expected.md5.clone(),
+                stamp,
             },
         );
+        replacements.push((name, file));
+    }
+    super::transaction::commit(root, &replacements, &removed, store)?;
+    for (name, _) in replacements {
+        cache.get_mut(&name).unwrap().stamp = verify::stamp(&paths::within(root, &name)?)?;
     }
     Ok(cache)
 }

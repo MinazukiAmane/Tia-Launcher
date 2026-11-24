@@ -228,6 +228,7 @@ export function HomeScreen({ game = GAMES[0], onBusyChange, installDir, onNeedIn
       const result = await window.csore.predownload(installDir)
       setPredownloadPaused(result.status === 'paused')
       if (result.status === 'completed') await refreshState()
+      else if (result.status === 'paused') setPredownload(await window.csore.getPredownloadStatus(installDir).catch(() => null))
     } catch (error) { setErrorMessage(userError(error, 'install')) }
     finally { actionInFlightRef.current = false; setPredownloading(false); setProgress(null) }
   }
@@ -489,10 +490,11 @@ export function HomeScreen({ game = GAMES[0], onBusyChange, installDir, onNeedIn
           <p>{t('Pre-download')} {predownload.version} · {formatBytes(predownload.totalBytes)}</p>
           <p className="text-xs text-white/60">{t('Download the next update now. Your installed game stays unchanged.')}</p>
           {predownload.launcherUpdateRequired && <p className="text-xs text-white/60">{t(minimumLauncher ? 'Update the launcher to continue.' : 'Update the launcher to pre-download. You can still play the current version.')} ({predownload.requiredClientVersion}+)</p>}
+          {!predownloading && (predownload.cachedBytes ?? 0) > 0 && <p className="text-xs text-white/60">{t('Saved on disk')}: {formatBytes(predownload.cachedBytes ?? 0)} / {formatBytes(predownload.totalBytes)}</p>}
           {predownloading && progress && <p role="status">{formatBytes(progress.processed)} / {formatBytes(progress.total)} · {formatBytes(speedBps)}/s</p>}
           <button type="button" disabled={(predownload.ready && !predownload.launcherUpdateRequired) || (!predownloading && (operationBusy || verifying || repairing || state === 'working'))}
             onClick={() => { if (predownload.launcherUpdateRequired) void window.csore.checkForUpdate().catch(error => setErrorMessage(userError(error, 'update'))); else if (predownloading) void window.csore.pauseInstallOrUpdate().catch(error => setErrorMessage(userError(error, 'install'))); else void runPredownload() }}>
-            {t(predownload.launcherUpdateRequired ? 'Check for updates' : predownload.ready ? 'Pre-download ready' : predownloading ? 'Pause pre-download' : predownloadPaused ? 'Resume pre-download' : 'Pre-download')}
+            {t(predownload.launcherUpdateRequired ? 'Check for updates' : predownload.ready ? 'Pre-download ready' : predownloading ? 'Pause pre-download' : (predownloadPaused || (predownload.cachedBytes ?? 0) > 0) ? 'Resume pre-download' : 'Pre-download')}
           </button>
         </div>}
 

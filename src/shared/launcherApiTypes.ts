@@ -162,4 +162,4 @@ export interface UpdateState {
 
 export type Platform = 'win32' | 'linux' | 'darwin'
 
-export interface PredownloadStatus { version: string; totalBytes: number; ready: boolean; launcherUpdateRequired: boolean; requiredClientVersion: string }
+export interface PredownloadStatus { version: string; totalBytes: number; cachedBytes?: number; ready: boolean; launcherUpdateRequired: boolean; requiredClientVersion: string }

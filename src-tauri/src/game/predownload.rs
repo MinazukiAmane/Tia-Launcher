@@ -10,6 +10,7 @@ use std::{path::Path, sync::Arc};
 pub struct Status {
     pub version: String,
     pub total_bytes: u64,
+    pub cached_bytes: u64,
     pub ready: bool,
     pub launcher_update_required: bool,
     pub required_client_version: String,
@@ -72,17 +73,30 @@ impl Engine {
             .lock()
             .unwrap()
             .get(&paths::scope(root)?, "predownload")?;
-        let ready = saved.as_ref().and_then(|v| v.as_str())
-            == Some(identity(&target, &packages).as_str())
-            && packages.iter().all(|p| {
-                p.md5.len() == 32
-                    && p.md5.bytes().all(|b| b.is_ascii_hexdigit())
-                    && std::fs::symlink_metadata(directory.join(format!("part-{}", p.md5)))
-                        .is_ok_and(|m| m.is_file() && !paths::linked(&m) && m.len() == p.size)
-            });
+        let mut cached_bytes = 0;
+        let mut all_cached = true;
+        for package in &packages {
+            let length =
+                if package.md5.len() == 32 && package.md5.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    std::fs::symlink_metadata(directory.join(format!("part-{}", package.md5)))
+                        .ok()
+                        .filter(|metadata| metadata.is_file() && !paths::linked(metadata))
+                        .map(|metadata| metadata.len())
+                } else {
+                    None
+                };
+            all_cached &= length == Some(package.size);
+            if let Some(length) = length.filter(|length| *length <= package.size) {
+                cached_bytes += length;
+            }
+        }
+        let ready = all_cached
+            && saved.as_ref().and_then(|v| v.as_str())
+                == Some(identity(&target, &packages).as_str());
         Ok(Some(Status {
             version: target.version,
             total_bytes,
+            cached_bytes,
             ready,
             launcher_update_required: policy::requires_update(
                 &info.pre_download.required_client_version,

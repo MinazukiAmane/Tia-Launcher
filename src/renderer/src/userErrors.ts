@@ -59,6 +59,7 @@ export function userError(error: unknown, action: ErrorAction = 'general'): stri
   if (/\bEBUSY\b|resource busy|sharing violation|file.*(?:locked|in use)/i.test(detail)) return messages.locked
   if (/\b(?:EACCES|EPERM|EROFS)\b|not writable|unwritable|permission denied|read.only/i.test(detail)) return messages.permission
   if (/\b(?:EIO|UNKNOWN)\b.*(?:open|write|read|access download file)|disk.*error/i.test(detail)) return messages.disk
+  if (action === 'update' && /unable to lock database|could not lock database|database is locked|db\.lck/i.test(detail)) return 'Another system update is running. Wait for it to finish, then try again.'
   if (/database|sqlite|invalid saved|saved.*metadata|saved launcher data/i.test(detail)) return messages.storage
   if (/another operation|current operation|another task|operation.*in progress/i.test(detail)) return messages.busy
   if (/close the game|game.*already running/i.test(detail)) return messages.running

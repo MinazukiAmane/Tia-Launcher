@@ -1,5 +1,7 @@
 !addincludedir "${__FILEDIR__}"
 !include "webview2.nsh"
+!include "installer-process.nsh"
+!include "installer-ui.nsh"
 
 !macro tiaSelectInstallScope
   ReadRegStr $R8 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
@@ -30,6 +32,11 @@
     ${IfNot} ${Errors}
       SetSilent silent
     ${EndIf}
+    ClearErrors
+    ${GetOptions} $R0 "/UPDATE" $R1
+    ${IfNot} ${Errors}
+      SetSilent silent
+    ${EndIf}
     ${If} ${UAC_IsInnerInstance}
       !insertmacro setInstallModePerAllUsers
     ${Else}
@@ -46,6 +53,50 @@
       ${ElseIf} $isForceCurrentInstall == "1"
         !insertmacro setInstallModePerUser
       ${EndIf}
+    ${EndIf}
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/UPDATE" $R1
+    ${IfNot} ${Errors}
+      ReadRegStr $R8 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+      ${If} $R8 == ""
+        SetErrorLevel 1
+        Abort
+      ${EndIf}
+      StrCpy $INSTDIR $R8
+      SetOutPath "$INSTDIR"
+      SetSilent silent
+    ${EndIf}
+    !ifdef TIA_SETUP_EXE
+      ${IfNot} ${Silent}
+        ${If} $installMode == "all"
+        ${AndIfNot} ${UAC_IsAdmin}
+          !insertmacro UAC_RunElevated
+          Quit
+        ${EndIf}
+      ${EndIf}
+    !endif
+    !insertmacro tiaEnsureWebView2
+    !ifdef TIA_SETUP_EXE
+      ${IfNot} ${Silent}
+        !insertmacro tiaSetupBegin "install"
+      ${EndIf}
+    !endif
+  !endif
+!macroend
+
+!macro customUnInit
+  !ifdef TIA_SETUP_EXE
+    ${IfNot} ${Silent}
+      !insertmacro tiaWebViewVersion
+      ${If} $R7 != ""
+      ${AndIf} $R7 != "0.0.0.0"
+        IfFileExists "$INSTDIR\${PRODUCT_FILENAME}.exe" 0 tiaUninstallStandard
+        IfFileExists "$INSTDIR\WebView2Loader.dll" 0 tiaUninstallStandard
+        !insertmacro tiaSetupBegin "uninstall"
+        Call un.checkAppRunning
+      ${EndIf}
+      tiaUninstallStandard:
     ${EndIf}
   !endif
 !macroend
@@ -67,7 +118,33 @@
   !endif
 !endif
 
+!ifdef BUILD_UNINSTALLER
+Function un.tiaRemoveGames
+  ExecWait '"$INSTDIR\${PRODUCT_FILENAME}.exe" --remove-tracked-games' $R1
+FunctionEnd
+!endif
+
 !macro customUnInstall
+  !ifdef BUILD_UNINSTALLER
+    !ifdef TIA_SETUP_EXE
+      ${If} $tiaSetupActive == "1"
+        ReadINIStr $R0 "$tiaSetupDir\request.ini" "Setup" "RemoveGames"
+        ${If} $R0 == "1"
+          StrCpy $R1 "1"
+          ${If} ${UAC_IsInnerInstance}
+            !insertmacro UAC_AsUser_Call Function un.tiaRemoveGames ${UAC_SYNCREGISTERS}|${UAC_SYNCINSTDIR}
+          ${Else}
+            Call un.tiaRemoveGames
+          ${EndIf}
+          ${If} $R1 != "0"
+            !insertmacro tiaSetupState "failed"
+            SetErrorLevel 1
+            Abort
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+    !endif
+  !endif
   !ifdef TIA_PROFILE_DIR
     ${IfNot} ${isUpdated}
       ${GetParameters} $R0
@@ -93,7 +170,13 @@
 !macroend
 
 !macro customInstall
-  !insertmacro tiaEnsureWebView2
+  !ifdef TIA_SETUP_EXE
+    ${If} $tiaSetupActive == "1"
+      ReadINIStr $R0 "$tiaSetupDir\request.ini" "Setup" "Language"
+      WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" "SetupLanguage" "$R0"
+    ${EndIf}
+    !insertmacro tiaSetupFinish
+  !endif
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/R" $R1

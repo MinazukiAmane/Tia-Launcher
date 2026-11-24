@@ -292,11 +292,31 @@ impl NativeUpdate {
         } else {
             update.install(&bytes).map_err(Into::into)
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(not(target_os = "linux"), not(windows)))]
         let installed = update.install(&bytes);
+        #[cfg(windows)]
+        let installed: Result<()> = {
+            let launcher = std::env::current_exe()?;
+            #[cfg(debug_assertions)]
+            let use_test_key = test_configuration()?.is_some();
+            #[cfg(not(debug_assertions))]
+            let use_test_key = false;
+            if launcher.with_file_name("Tia Updater.exe").is_file() && !use_test_key {
+                crate::windows_update::hand_off(&bytes, &update.signature, &update.version)
+            } else {
+                update.install(&bytes).map_err(Into::into)
+            }
+        };
         match installed {
+            #[cfg(windows)]
+            Ok(()) => {
+                app.exit(0);
+                Ok(())
+            }
+            #[cfg(not(windows))]
             Ok(()) => app.restart(),
             Err(error) => {
+                engine.record(&format!("updater: installation failed: {error:#}"));
                 *self.download.lock().unwrap() = Some(bytes);
                 self.failure(
                     app,
@@ -312,7 +332,7 @@ fn windows_install_arguments(test: bool) -> Result<Vec<std::ffi::OsString>> {
     let guid = if test && cfg!(debug_assertions) {
         "4d6c4dce-8498-543d-b9ba-7708982fb33a"
     } else {
-        "9740b805-18aa-59a9-80e6-10324b8f739e"
+        crate::windows_update::PRODUCTION_GUID
     };
     let context = crate::installation::windows_context(&std::env::current_exe()?, guid)?;
     Ok(crate::installation::preserve_arguments(Vec::new(), &context)?.into_iter().map(Into::into).collect())

@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","identifier":"installer-window","description":"Installer window dragging only; setup operations use dedicated Rust commands.","windows":["installer"],"permissions":["core:window:allow-start-dragging"]}

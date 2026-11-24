@@ -108,6 +108,19 @@ impl Store {
         self.connection.execute("INSERT INTO records(scope,name,value) VALUES(?,?,?) ON CONFLICT(scope,name) DO UPDATE SET value=excluded.value",params![scope,name,raw])?;
         Ok(())
     }
+    pub fn tracked_installations(&self) -> Result<Vec<(String, crate::game::model::Install)>> {
+        let mut statement = self.connection.prepare("SELECT scope FROM records WHERE name='install'")?;
+        let scopes = statement.query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut installations = Vec::new();
+        for scope in scopes {
+            if let Some(value) = self.get(&scope, "install")?.filter(|value| !value.is_null()) {
+                installations.push((scope, serde_json::from_value(value)?));
+            }
+        }
+        Ok(installations)
+    }
+
     pub fn has_installation_under(&self, directory: &Path) -> Result<bool> {
         let mut statement = self.connection.prepare(
             "SELECT scope,name FROM records WHERE name IN ('install','selectedInstallation')",
