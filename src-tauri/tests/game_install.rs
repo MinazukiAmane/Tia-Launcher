@@ -529,6 +529,9 @@ sleep 0.2
     assert!(args.contains("-lang\nna_id\n-port\n30003"));
     assert!(args.ends_with(root.join("Bin").to_str().unwrap()));
     assert!(session.staging.join("status.txt").is_file());
+    let runtime_log = std::fs::read_to_string(profile.join("logs/client-runtime.log")).unwrap();
+    assert!(runtime_log.contains("[TIA] game=csore_global display=runtime-default"));
+
     assert_eq!(
         std::fs::read(session.staging.join("csore-start-x86.exe")).unwrap(),
         b"opaque helper fixture"

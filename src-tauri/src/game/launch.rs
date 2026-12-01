@@ -41,7 +41,7 @@ pub fn parse_options(text: &str) -> Result<Vec<String>> {
     for c in text.chars() {
         if let Some(q) = quote {
             if c == q {
-                quote = None
+                quote = None;
             } else {
                 token.push(c)
             }
@@ -208,6 +208,48 @@ fn quote(arg: &str) -> String {
         format!("'{}'", arg.replace('\'', "'\\''"))
     }
 }
+#[cfg(target_os = "linux")]
+fn has_wayland_socket(
+    display: Option<&std::ffi::OsStr>,
+    runtime_dir: Option<&std::ffi::OsStr>,
+) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    let Some(display) = display.filter(|name| !name.is_empty()) else {
+        return false;
+    };
+    let path = Path::new(display);
+    let socket = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(directory) = runtime_dir {
+        Path::new(directory).join(path)
+    } else {
+        return false;
+    };
+    socket
+        .metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_socket())
+}
+
+#[cfg(target_os = "linux")]
+fn use_native_wayland(proton: &Path) -> bool {
+    let configured = [
+        "PROTON_ENABLE_WAYLAND",
+        "PROTON_USE_WAYLAND",
+        "WINE_GRAPHICS_DRIVER",
+    ]
+    .iter()
+    .any(|variable| std::env::var_os(variable).is_some());
+    !configured
+        && has_wayland_socket(
+            std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+            std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        )
+        && proton
+            .join("files/lib/wine/i386-windows/winewayland.drv")
+            .is_file()
+}
+
 pub async fn start(
     engine: &Arc<Engine>,
     root: &Path,
@@ -249,6 +291,8 @@ pub async fn start(
     let mut command: tokio::process::Command;
     #[cfg(target_os = "linux")]
     let mut runtime_deadline = None;
+    #[cfg(target_os = "linux")]
+    let display_backend;
     let deadline = if game.biz == "csore_global" {
         Duration::from_secs(30)
     } else {
@@ -274,7 +318,18 @@ pub async fn start(
             runtime_deadline = Some(Duration::from_secs(15 * 60))
         }
         crate::paths::ensure_directory(&prefix)?;
+        // Custom launch commands can choose their own compositor or Proton backend.
+        let native_wayland =
+            game.biz == "csore_global" && wrapper.is_none() && use_native_wayland(&proton);
+        display_backend = if native_wayland {
+            "wayland"
+        } else {
+            "runtime-default"
+        };
         command = tokio::process::Command::new(umu);
+        if native_wayland {
+            command.env("PROTON_ENABLE_WAYLAND", "1");
+        }
         command
             .arg(&helper)
             .args(&helper_args)
@@ -354,6 +409,16 @@ pub async fn start(
         .create(true)
         .append(true)
         .open(directory.join("client-runtime.log"))?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        writeln!(
+            &log,
+            "\n{} [TIA] game={} display={display_backend}",
+            chrono::Utc::now().to_rfc3339(),
+            game.biz,
+        )?;
+    }
     command
         .stdout(log.try_clone()?)
         .stderr(log)
@@ -440,5 +505,27 @@ impl Engine {
             },
             Some(session),
         ))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_display_tests {
+    use super::has_wayland_socket;
+    use std::{ffi::OsStr, os::unix::net::UnixListener};
+
+    #[test]
+    fn wayland_requires_a_socket_for_relative_or_absolute_display_names() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("wayland-test");
+        let runtime = Some(directory.path().as_os_str());
+        let display = Some(OsStr::new("wayland-test"));
+        assert!(!has_wayland_socket(display, runtime));
+        std::fs::write(&path, b"not a socket").unwrap();
+        assert!(!has_wayland_socket(display, runtime));
+        std::fs::remove_file(&path).unwrap();
+        let _listener = UnixListener::bind(&path).unwrap();
+        assert!(has_wayland_socket(display, runtime));
+        assert!(has_wayland_socket(Some(path.as_os_str()), None));
+        assert!(!has_wayland_socket(display, None));
     }
 }
