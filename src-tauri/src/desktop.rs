@@ -766,8 +766,11 @@ async fn request(
             let value = arg(0);
             let url = url::Url::parse(value.as_str().unwrap_or(""))?;
             let host = url.host_str().unwrap_or("");
-            if !["https", "http"].contains(&url.scheme())
-                || !["cso-rse.my.id", "discord.gg", "tako.id", "github.com"].contains(&host)
+            let is_policy = [crate::installer::TERMS_URL, crate::installer::PRIVACY_URL]
+                .contains(&url.as_str());
+            if !is_policy
+                && (!["https", "http"].contains(&url.scheme())
+                    || !["cso-rse.my.id", "discord.gg", "tako.id", "github.com"].contains(&host))
             {
                 bail!("External link is not allowed.")
             }

@@ -2,6 +2,7 @@ import { GAMES, type GameDefinition } from '../gameCatalog'
 import { userError } from '../userErrors'
 import { t, changeLauncherLanguage, useLauncherLanguage } from '../i18n'
 import { LAUNCHER_LANGUAGES, type LauncherLanguage } from '../launcherLanguages'
+import { LAUNCHER_POLICIES } from '../launcherPolicies'
 import { saveBackgroundMode } from '../backgroundFrames'
 import { useEffect, useState } from 'react'
 import { ProgressBar } from './ProgressBar'
@@ -256,7 +257,6 @@ export function SettingsPanel({
   const [installedVersion, setInstalledVersion] = useState<string | null>(null)
 
 
-  const [expandedAgreement, setExpandedAgreement] = useState<'tos' | 'privacy' | null>(null)
 
   useEffect(() => {
 
@@ -908,28 +908,14 @@ export function SettingsPanel({
               </SectionCard>
 
               <SectionCard title={t("Launcher Service Agreements")}>
-                <div>
-                  <Row
-                    label={t("Game Launcher Terms of Service")}
-                    onClick={() => setExpandedAgreement((v) => (v === 'tos' ? null : 'tos'))}
-                  />
-                  {expandedAgreement === 'tos' && (
-                    <p className="mt-1 text-xs text-white/40">
-                      {t("Not yet available -- this launcher doesn't have a published Terms of Service yet.")}
-                      </p>
-                  )}
-                </div>
-                <div>
-                  <Row
-                    label={t("Game Launcher Privacy Policy")}
-                    onClick={() => setExpandedAgreement((v) => (v === 'privacy' ? null : 'privacy'))}
-                  />
-                  {expandedAgreement === 'privacy' && (
-                    <p className="mt-1 text-xs text-white/40">
-                      {t("Not yet available -- this launcher doesn't have a published Privacy Policy yet.")}
-                      </p>
-                  )}
-                </div>
+                <Row
+                  label={t("Game Launcher Terms of Service")}
+                  onClick={() => window.csore.openExternal(LAUNCHER_POLICIES.terms)}
+                />
+                <Row
+                  label={t("Game Launcher Privacy Policy")}
+                  onClick={() => window.csore.openExternal(LAUNCHER_POLICIES.privacy)}
+                />
               </SectionCard>
 
               <div className="rounded-lg bg-white/[0.04] border border-white/5 p-5 space-y-2 text-xs">

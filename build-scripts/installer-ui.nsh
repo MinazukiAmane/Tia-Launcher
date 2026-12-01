@@ -109,6 +109,14 @@
       StrCpy $R0 "The setup helper exited before reporting an error."
     ${EndIf}
     MessageBox MB_OK|MB_ICONINFORMATION "The custom setup window could not start. Opening standard setup.$\r$\n$R0"
+    !ifndef BUILD_UNINSTALLER
+      ReadRegStr $R7 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+      ${If} $R7 == ""
+        MessageBox MB_YESNO|MB_DEFBUTTON2 "Do you agree to the Tia Launcher Terms of Service and acknowledge the Privacy Policy?$\r$\n$\r$\nhttps://tia-launcher.serenetia.com/terms$\r$\nhttps://tia-launcher.serenetia.com/privacy" IDYES tiaSetupSelected
+        SetErrorLevel 0
+        Quit
+      ${EndIf}
+    !endif
   tiaSetupSelected:
   ClearErrors
 !macroend

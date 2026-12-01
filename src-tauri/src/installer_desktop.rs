@@ -7,6 +7,7 @@ use std::{
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 struct Setup {
     directory: PathBuf,
@@ -178,17 +179,32 @@ fn installer_space(window: tauri::WebviewWindow, directory: String) -> Result<Op
     Ok(free_space(&directory))
 }
 #[tauri::command]
+fn installer_open_policy(window: tauri::WebviewWindow, document: &str) -> Result<(), String> {
+    local(&window).map_err(error)?;
+    let url = match document {
+        "terms" => crate::installer::TERMS_URL,
+        "privacy" => crate::installer::PRIVACY_URL,
+        _ => return Err("Unknown launcher policy.".into()),
+    };
+    window.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn installer_begin(
     window: tauri::WebviewWindow,
     setup: State<'_, Setup>,
     request: InstallRequest,
     remove_games: Option<bool>,
+    accepted_terms: Option<bool>,
 ) -> Result<(), String> {
     local(&window).map_err(error)?;
     let _lock = setup.lock.lock().unwrap();
     let info = snapshot(&setup).map_err(error)?;
     if info.phase != "ready" {
         return Err("Installation has already started.".into());
+    }
+    if info.operation == "install" && !info.existing && accepted_terms != Some(true) {
+        return Err("Accept the Terms of Service before installing.".into());
     }
     request.encode().map_err(error)?;
     if info.existing && request.directory != info.directory {
@@ -320,11 +336,13 @@ pub fn run(directory: &Path, preview: bool) -> Result<()> {
     tauri::Builder::default()
         .manage(setup)
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             installer_info,
             installer_folder,
             installer_space,
             installer_begin,
+            installer_open_policy,
             installer_close,
             installer_minimize
         ])
@@ -337,7 +355,7 @@ pub fn run(directory: &Path, preview: bool) -> Result<()> {
             )
             .title("Tia Launcher Setup")
             .data_directory(data)
-            .inner_size(816.0, 578.0)
+            .inner_size(774.0, 506.0)
             .resizable(false)
             .decorations(false)
             .transparent(true)

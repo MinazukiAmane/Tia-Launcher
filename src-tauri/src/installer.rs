@@ -8,6 +8,9 @@ pub struct InstallRequest {
     pub directory: String,
     pub language: String,
 }
+pub const TERMS_URL: &str = "https://tia-launcher.serenetia.com/terms";
+pub const PRIVACY_URL: &str = "https://tia-launcher.serenetia.com/privacy";
+
 pub const LANGUAGES: &[&str] = &["en", "id", "zh-CN", "ko", "ja", "jv"];
 pub fn validate_install_path(path: &str) -> Result<()> {
     ensure!(path.len() < 240 && path.len() > 3, "Choose a folder for Tia Launcher.");
