@@ -348,13 +348,15 @@ pub fn run(directory: &Path, preview: bool) -> Result<()> {
         ])
         .setup(|app| {
             let data = app.state::<Setup>().directory.join("webview");
+            crate::paths::ensure_directory(&data)
+                .context("Could not prepare the installer WebView data folder")?;
             tauri::WebviewWindowBuilder::new(
                 app,
                 "installer",
                 tauri::WebviewUrl::App("installer.html".into()),
             )
             .title("Tia Launcher Setup")
-            .data_directory(data)
+            .data_directory(crate::paths::user_path(&data))
             .inner_size(774.0, 506.0)
             .resizable(false)
             .decorations(false)
