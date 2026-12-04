@@ -4864,7 +4864,7 @@ dependencies = [
 
 [[package]]
 name = "tia-launcher"
-version = "2.3.2"
+version = "2.3.3"
 dependencies = [
  "aes",
  "aes-gcm",
