@@ -88,6 +88,14 @@
 !macro customUnInit
   !ifdef TIA_SETUP_EXE
     ${IfNot} ${Silent}
+      !ifndef INSTALL_MODE_PER_ALL_USERS
+        ${If} $hasPerMachineInstallation == "1"
+        ${AndIf} $hasPerUserInstallation == "0"
+        ${AndIfNot} ${UAC_IsAdmin}
+          !insertmacro UAC_RunElevated
+          Quit
+        ${EndIf}
+      !endif
       !insertmacro tiaWebViewVersion
       ${If} $R7 != ""
       ${AndIf} $R7 != "0.0.0.0"

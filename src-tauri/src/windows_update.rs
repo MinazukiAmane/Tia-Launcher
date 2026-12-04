@@ -1,4 +1,4 @@
-use crate::{installation, package_update, paths};
+use crate::{installation::{self, Scope}, package_update, paths};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -147,7 +147,11 @@ pub fn run() -> Result<()> {
         .join(" ");
         let file_name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let args: Vec<u16> = args.encode_utf16().chain(Some(0)).collect();
-        let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        let verb = match context.scope {
+            Scope::AllUsers => "runas",
+            Scope::CurrentUser => "open",
+        };
+        let verb: Vec<u16> = verb.encode_utf16().chain(Some(0)).collect();
         let mut startup = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
