@@ -18,10 +18,13 @@
   "Browse": ["Pilih folder","浏览","찾아보기","参照","Pilih folder"],
   "Install": ["Instal","安装","설치","インストール","Instal"],
   "Launch": ["Jalankan","启动","실행","起動","Bukak"],
+  "Your game files and launcher settings will be kept.": ["File game dan pengaturan launcher tetap tersimpan.","游戏文件和启动器设置将保留。","게임 파일과 런처 설정은 유지됩니다.","ゲームファイルとランチャー設定は保持されます。","Berkas game lan setelan launcher tetep disimpen."],
+  "Launcher settings and custom files were kept.": ["Pengaturan launcher dan file kustom tetap tersimpan.","启动器设置和自定义文件已保留。","런처 설정과 사용자 파일은 유지되었습니다.","ランチャー設定とカスタムファイルは保持されました。","Setelan launcher lan berkas khusus tetep disimpen."],
   "Close": ["Tutup","关闭","닫기","閉じる","Nutup"],
   "Required space": ["Ruang dibutuhkan","所需空间","필요한 공간","必要な容量","Papan sing dibutuhake"],
   "Free space": ["Ruang tersedia","可用空间","사용 가능한 공간","空き容量","Papan kosong"],
   "Cancel installation?": ["Batalkan instalasi?","","","",""],
+  "I have read and agree to the {terms} and acknowledge the {privacy}.": ["Saya telah membaca dan menyetujui {terms}, serta telah membaca {privacy}.","我已阅读并同意{terms}，并确认已阅读{privacy}。","{terms}을 읽고 동의하며 {privacy}을 읽었음을 확인합니다.","{terms}を読み、同意します。また、{privacy}を確認しました。","Aku wis maca lan sarujuk karo {terms}, lan wis maca {privacy}."],
   "I agree to the Terms of Service and acknowledge the Privacy Policy.": ["Saya menyetujui Ketentuan Layanan dan telah membaca Kebijakan Privasi.","我同意服务条款，并确认已阅读隐私政策。","서비스 약관에 동의하며 개인정보 처리방침을 읽었습니다.","利用規約に同意し、プライバシーポリシーを確認しました。","Aku sarujuk karo Katemtuan Layanan lan wis maca Kawicaksanan Privasi."],
   "Terms of Service": ["Ketentuan Layanan","服务条款","서비스 약관","利用規約","Katemtuan Layanan"],
   "Privacy Policy": ["Kebijakan Privasi","隐私政策","개인정보 처리방침","プライバシーポリシー","Kawicaksanan Privasi"]

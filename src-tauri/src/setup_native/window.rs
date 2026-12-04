@@ -11,7 +11,7 @@ use tia_launcher::{
     paths,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::*,
     Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{
@@ -31,11 +31,16 @@ use windows_sys::Win32::{
     },
 };
 
+const SS_CENTER: u32 = 1;
+const SS_RIGHT: u32 = 2;
+
 const WIDTH: i32 = 774;
 const HEIGHT: i32 = 506;
-const DARK: u32 = 0x231a1c;
+const DARK: u32 = 0x171717;
+const PANEL: u32 = 0x1f1f1f;
+const FIELD: u32 = 0x303034;
 const LIGHT: u32 = 0xf8f6f8;
-const ACCENT: u32 = 0xffb9dc;
+const ACCENT: u32 = 0x42e5ff;
 const PRIMARY: u16 = 101;
 const CANCEL: u16 = 102;
 const LANGUAGE: u16 = 103;
@@ -45,6 +50,8 @@ const AGREEMENT: u16 = 106;
 const TERMS: u16 = 107;
 const PRIVACY: u16 = 108;
 const REMOVE_GAMES: u16 = 109;
+const MINIMIZE: u16 = 110;
+const CLOSE: u16 = 111;
 const TIMER: usize = 1;
 const INSTALL_ART: &[u8] = include_bytes!("../../../src/renderer/src/installer/librarys.webp");
 const UNINSTALL_ART: &[u8] =
@@ -74,7 +81,7 @@ struct Artwork {
 }
 
 impl Artwork {
-    fn decode(source: &[u8]) -> Result<Self> {
+    fn decode(source: &[u8], uninstall: bool) -> Result<Self> {
         let mut reader = image_webp::WebPDecoder::new(Cursor::new(source))?;
         let (width, height) = reader.dimensions();
         let mut rgb = vec![
@@ -85,20 +92,42 @@ impl Artwork {
         ];
         reader.read_image(&mut rgb)?;
         let channels = if reader.has_alpha() { 4 } else { 3 };
-        let pixels = rgb
-            .chunks_exact(channels)
-            .map(|p| [p[2], p[1], p[0], 0])
-            .collect();
+        let source_width = (height as usize * WIDTH as usize / HEIGHT as usize).min(width as usize);
+        let source_height =
+            (width as usize * HEIGHT as usize / WIDTH as usize).min(height as usize);
+        let left = (width as usize - source_width) / 2;
+        let top = (height as usize - source_height) / 2;
+        let mut pixels = Vec::with_capacity(source_width * source_height);
+        for y in 0..source_height {
+            let position = y * 100 / source_height;
+            let stops = if uninstall {
+                [(0, 16), (25, 16), (65, 25), (100, 117)]
+            } else {
+                [(0, 51), (25, 0), (47, 48), (78, 217)]
+            };
+            let (mut a, mut b) = (stops[3], (100, 255));
+            for pair in stops.windows(2) {
+                if position <= pair[1].0 {
+                    (a, b) = (pair[0], pair[1]);
+                    break;
+                }
+            }
+            let alpha = (a.1 * (b.0 - position) + b.1 * (position - a.0)) / (b.0 - a.0);
+            let gray = if uninstall || position < 25 { 0 } else { 23 };
+            let shade = |value: u8| ((value as usize * (255 - alpha) + gray * alpha) / 255) as u8;
+            let first = ((top + y) * width as usize + left) * channels;
+            for pixel in rgb[first..first + source_width * channels].chunks_exact(channels) {
+                pixels.push([shade(pixel[2]), shade(pixel[1]), shade(pixel[0]), 0]);
+            }
+        }
         Ok(Self {
-            width: width as i32,
-            height: height as i32,
+            width: source_width as i32,
+            height: source_height as i32,
             pixels,
         })
     }
 
     unsafe fn draw(&self, dc: HDC, width: i32, height: i32) {
-        let source_height = (self.width * height / width).min(self.height);
-        let source_width = (self.height * width / height).min(self.width);
         let bitmap = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -119,10 +148,10 @@ impl Artwork {
                 0,
                 width,
                 height,
-                (self.width - source_width) / 2,
-                (self.height - source_height) / 2,
-                source_width,
-                source_height,
+                0,
+                0,
+                self.width,
+                self.height,
                 self.pixels.as_ptr().cast(),
                 &bitmap,
                 DIB_RGB_COLORS,
@@ -145,10 +174,15 @@ struct Window {
     dpi: i32,
     font: HFONT,
     title_font: HFONT,
+    button_font: HFONT,
+    small_font: HFONT,
+    brand_font: HFONT,
+    field: HBRUSH,
     panel: HBRUSH,
     art: Artwork,
     translations: HashMap<String, [String; 5]>,
     started: Cell<u64>,
+    remove_games: Cell<bool>,
 }
 
 impl Drop for Window {
@@ -157,6 +191,10 @@ impl Drop for Window {
             CloseHandle(self.parent);
             DeleteObject(self.font);
             DeleteObject(self.title_font);
+            DeleteObject(self.button_font);
+            DeleteObject(self.small_font);
+            DeleteObject(self.brand_font);
+            DeleteObject(self.field);
             DeleteObject(self.panel);
         }
     }
@@ -303,8 +341,59 @@ impl Window {
     }
 
     fn set_label(&self, handle: HWND, value: &str) {
-        if !handle.is_null() {
-            unsafe { SetWindowTextW(handle, wide(value).as_ptr()) };
+        if !handle.is_null() && text(handle) != value {
+            unsafe {
+                SetWindowTextW(handle, wide(value).as_ptr());
+                let parent = GetParent(handle);
+                let mut rect = RECT::default();
+                GetWindowRect(handle, &mut rect);
+                MapWindowPoints(null_mut(), parent, (&mut rect as *mut RECT).cast(), 2);
+                RedrawWindow(parent, &rect, null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+            }
+        }
+    }
+
+    fn agreement(&self, hwnd: HWND) {
+        let expression =
+            self.tr("I have read and agree to the {terms} and acknowledge the {privacy}.");
+        self.checkbox(
+            hwnd,
+            AGREEMENT,
+            "I agree to the Terms of Service and acknowledge the Privacy Policy.",
+            [36, 396, 18, 23],
+        );
+        let mut x = 59;
+        let mut remainder = expression;
+        unsafe {
+            let dc = GetDC(hwnd);
+            let previous = SelectObject(dc, self.small_font);
+            let measure = |value: &str| {
+                let wide = wide(value);
+                let mut size = windows_sys::Win32::Foundation::SIZE::default();
+                GetTextExtentPoint32W(dc, wide.as_ptr(), wide.len() as i32 - 1, &mut size);
+                (size.cx * 96 + self.dpi - 1) / self.dpi
+            };
+            for (marker, id, label) in [
+                ("{terms}", TERMS, self.tr("Terms of Service")),
+                ("{privacy}", PRIVACY, self.tr("Privacy Policy")),
+            ] {
+                if let Some((before, after)) = remainder.split_once(marker) {
+                    let width = measure(before);
+                    if width > 0 {
+                        let part = self.label(hwnd, before, [x, 400, width + 1, 19]);
+                        SendMessageW(part, WM_SETFONT, self.small_font as usize, 1);
+                    }
+                    x += width;
+                    let width = measure(label) + 3;
+                    self.button(hwnd, id, label, [x, 397, width, 20]);
+                    x += width;
+                    remainder = after;
+                }
+            }
+            let part = self.label(hwnd, remainder, [x, 400, measure(remainder) + 3, 19]);
+            SendMessageW(part, WM_SETFONT, self.small_font as usize, 1);
+            SelectObject(dc, previous);
+            ReleaseDC(hwnd, dc);
         }
     }
 
@@ -335,23 +424,40 @@ impl Window {
                 .tr("Installation did not finish. Close this window and run the installer again.")
                 .into(),
         };
-        let heading = self.label(hwnd, &title, [30, 284, 714, 58]);
+        let page = self.page.get();
+        let fresh = !uninstall && !self.config.existing;
+        let is_form = fresh && matches!(page, Page::Language | Page::Confirm);
+        let title_y = match page {
+            Page::Confirm if fresh => 317,
+            Page::Language => 345,
+            Page::Confirm if uninstall => 357,
+            Page::Working => 436,
+            _ => 367,
+        };
+        let heading = self.put(
+            hwnd,
+            windows_sys::w!("STATIC"),
+            &title,
+            if is_form { 0 } else { SS_CENTER },
+            0,
+            [36, title_y, 702, 30],
+        );
         unsafe { SendMessageW(heading, WM_SETFONT, self.title_font as usize, 1) };
-        let primary = match self.page.get() {
+        let brand = self.label(hwnd, "Tia Launcher", [28, 24, 245, 34]);
+        unsafe { SendMessageW(brand, WM_SETFONT, self.brand_font as usize, 1) };
+        self.button(hwnd, MINIMIZE, "Minimize", [666, 20, 40, 40]);
+        let close = self.button(hwnd, CLOSE, self.tr("Close"), [716, 20, 40, 40]);
+        unsafe {
+            EnableWindow(close, (page != Page::Working) as i32);
+        }
+        let primary = match page {
             Page::Language => {
-                let combo = self.put(
+                self.button(
                     hwnd,
-                    windows_sys::w!("COMBOBOX"),
-                    "",
-                    WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
                     LANGUAGE,
-                    [30, 350, 320, 180],
+                    LANGUAGE_LABELS[self.language.get()],
+                    [36, 375, 702, 40],
                 );
-                for label in LANGUAGE_LABELS {
-                    let value = wide(label);
-                    unsafe { SendMessageW(combo, CB_ADDSTRING, 0, value.as_ptr() as isize) };
-                }
-                unsafe { SendMessageW(combo, CB_SETCURSEL, self.language.get(), 0) };
                 self.tr("Continue")
             }
             Page::Confirm if uninstall => {
@@ -359,16 +465,16 @@ impl Window {
                     hwnd,
                     REMOVE_GAMES,
                     "Also delete game files",
-                    [30, 350, 690, 30],
+                    [309, 395, 370, 24],
                 );
-                self.button(hwnd, CANCEL, self.tr("Cancel"), [594, 445, 150, 40]);
+                self.button(hwnd, CANCEL, self.tr("Cancel"), [401, 440, 204, 40]);
                 self.tr("Uninstall")
             }
             Page::Confirm if self.config.existing => {
                 self.label(
                     hwnd,
                     self.tr("Your existing installation folder will be kept."),
-                    [30, 350, 714, 32],
+                    [36, 397, 702, 22],
                 );
                 self.tr("Update now")
             }
@@ -377,40 +483,55 @@ impl Window {
                     hwnd,
                     windows_sys::w!("EDIT"),
                     &self.config.directory,
-                    WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+                    WS_TABSTOP | ES_AUTOHSCROLL as u32,
                     DIRECTORY,
-                    [30, 349, 566, 30],
+                    [45, 354, 642, 21],
                 );
                 self.path.set(edit);
                 unsafe { SendMessageW(edit, EM_SETLIMITTEXT, 239, 0) };
-                self.button(hwnd, BROWSE, self.tr("Browse"), [610, 345, 134, 38]);
-                self.space.set(self.label(hwnd, "", [30, 385, 714, 24]));
-                self.checkbox(
+                self.button(hwnd, BROWSE, self.tr("Browse"), [692, 344, 46, 40]);
+                let space = self.put(
                     hwnd,
-                    AGREEMENT,
-                    "I agree to the Terms of Service and acknowledge the Privacy Policy.",
-                    [30, 414, 714, 28],
+                    windows_sys::w!("STATIC"),
+                    "",
+                    SS_RIGHT,
+                    0,
+                    [380, 320, 358, 18],
                 );
-                self.button(hwnd, TERMS, self.tr("Terms of Service"), [30, 450, 155, 32]);
-                self.button(
-                    hwnd,
-                    PRIVACY,
-                    self.tr("Privacy Policy"),
-                    [193, 450, 155, 32],
-                );
+                unsafe { SendMessageW(space, WM_SETFONT, self.small_font as usize, 1) };
+                self.space.set(space);
+                self.agreement(hwnd);
                 self.tr("Install")
             }
             Page::Working => {
                 unsafe { InvalidateRect(hwnd, null(), 1) };
                 return;
             }
-            Page::Complete if !uninstall => self.tr("Launch"),
-            Page::Complete | Page::Failed => self.tr("Close"),
+            Page::Complete => {
+                let note = if self.remove_games.get() {
+                    self.tr("Launcher settings and custom files were kept.")
+                } else {
+                    self.tr("Your game files and launcher settings will be kept.")
+                };
+                let label = self.put(
+                    hwnd,
+                    windows_sys::w!("STATIC"),
+                    note,
+                    SS_CENTER,
+                    0,
+                    [36, 398, 702, 20],
+                );
+                unsafe {
+                    SendMessageW(label, WM_SETFONT, self.small_font as usize, 1);
+                }
+                self.tr(if uninstall { "Close" } else { "Launch" })
+            }
+            Page::Failed => self.tr("Close"),
         };
         let place = if uninstall && self.page.get() == Page::Confirm {
-            [434, 445, 150, 40]
+            [169, 440, 204, 40]
         } else {
-            [574, 445, 170, 40]
+            [285, 436, 204, 40]
         };
         let button = self.button(hwnd, PRIMARY, primary, place);
         self.primary.set(button);
@@ -470,8 +591,54 @@ impl Window {
         Ok(())
     }
 
+    fn select_language(&self, hwnd: HWND) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            for (index, label) in LANGUAGE_LABELS.iter().enumerate() {
+                let checked = if index == self.language.get() {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+                AppendMenuW(menu, MF_STRING | checked, index + 1, wide(label).as_ptr());
+            }
+            let control = GetDlgItem(hwnd, LANGUAGE as i32);
+            let mut rect = RECT::default();
+            GetWindowRect(control, &mut rect);
+            let selected = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                rect.left,
+                rect.bottom,
+                0,
+                hwnd,
+                null(),
+            );
+            DestroyMenu(menu);
+            if selected > 0 {
+                self.language.set(selected as usize - 1);
+                let heading = self.controls.borrow().first().copied();
+                if let Some(heading) = heading {
+                    self.set_label(heading, self.tr("Select a language to install"));
+                }
+                self.set_label(control, LANGUAGE_LABELS[self.language.get()]);
+                self.set_label(self.primary.get(), self.tr("Continue"));
+            }
+        }
+    }
+
     fn activate(&self, hwnd: HWND, id: u16) -> Result<()> {
         match (self.page.get(), id) {
+            (_, MINIMIZE) => unsafe {
+                ShowWindow(hwnd, SW_MINIMIZE);
+            },
+            (_, CLOSE) => unsafe {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            },
+            (Page::Language, LANGUAGE) => self.select_language(hwnd),
             (Page::Language, PRIMARY) => {
                 self.page.set(Page::Confirm);
                 self.render(hwnd);
@@ -495,6 +662,8 @@ impl Window {
                     available,
                 )?;
                 self.write_request(&data)?;
+                self.remove_games
+                    .set(self.config.uninstall && self.checked(hwnd, REMOVE_GAMES));
                 self.started.set(0);
                 self.page.set(Page::Working);
                 self.render(hwnd);
@@ -559,82 +728,171 @@ impl Window {
         if next == Page::Working {
             self.started.set(self.started.get() + 1);
             let bar = RECT {
-                left: self.px(30),
-                top: self.px(370),
-                right: self.px(744),
-                bottom: self.px(380),
+                left: self.px(34),
+                top: self.px(472),
+                right: self.px(740),
+                bottom: self.px(480),
             };
             unsafe { InvalidateRect(hwnd, &bar, 0) };
         }
     }
 }
 
-unsafe fn paint_button(window: &Window, item: &DRAWITEMSTRUCT) {
+unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, color: u32) {
+    unsafe {
+        let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        SetDCBrushColor(dc, color);
+        RoundRect(
+            dc,
+            rect.left,
+            rect.top,
+            rect.right + 1,
+            rect.bottom + 1,
+            radius,
+            radius,
+        );
+        SelectObject(dc, brush);
+        SelectObject(dc, pen);
+    }
+}
+
+unsafe fn paint_control(window: &Window, item: &DRAWITEMSTRUCT) {
     unsafe {
         let rect = item.rcItem;
-        let accent =
-            item.CtlID == PRIMARY as u32 && !window.config.uninstall || item.CtlID == CANCEL as u32;
-        let fill = if item.itemState & ODS_DISABLED != 0 {
-            0x58505a
-        } else if item.itemState & ODS_SELECTED != 0 {
-            0xbf91a9
-        } else if accent {
-            ACCENT
-        } else {
-            0xe4dbe8
-        };
-        SetDCBrushColor(item.hDC, fill);
-        FillRect(item.hDC, &rect, GetStockObject(DC_BRUSH));
-        SetBkMode(item.hDC, TRANSPARENT as i32);
-        SetTextColor(
-            item.hDC,
-            if item.itemState & ODS_DISABLED != 0 {
-                LIGHT
-            } else {
-                DARK
-            },
-        );
         let id = item.CtlID as u16;
-        let check = id == PRIMARY && matches!(window.page.get(), Page::Language | Page::Confirm);
-        let has_icon = check || id == CANCEL;
-        let mut label = rect;
-        if has_icon {
-            label.right -= window.px(20);
-            let x = rect.right - window.px(24);
-            let y = (rect.top + rect.bottom) / 2;
-            let unit = window.px(4);
-            let color = if item.itemState & ODS_DISABLED != 0 {
-                LIGHT
+        let selected = item.itemState & ODS_SELECTED != 0;
+        let disabled = item.itemState & ODS_DISABLED != 0;
+        SetBkMode(item.hDC, TRANSPARENT as i32);
+        let chrome = matches!(id, MINIMIZE | CLOSE);
+        let link = matches!(id, TERMS | PRIVACY);
+        let language = id == LANGUAGE;
+        let accent = id == PRIMARY
+            && (!window.config.uninstall || window.page.get() != Page::Confirm)
+            || id == CANCEL;
+        let fill = if chrome {
+            if selected { 0x40403c } else { 0x191717 }
+        } else if language {
+            if selected { 0x504740 } else { FIELD }
+        } else if accent {
+            if disabled {
+                0x3c636b
+            } else if selected {
+                0x9af1ff
             } else {
-                DARK
-            };
-            let pen = CreatePen(PS_SOLID, window.px(2), color);
+                ACCENT
+            }
+        } else if selected {
+            0xfcf9f9
+        } else {
+            0xe1dede
+        };
+        let foreground = if link {
+            ACCENT
+        } else if chrome || id == BROWSE || language {
+            LIGHT
+        } else {
+            DARK
+        };
+        if !link && id != BROWSE {
+            rounded(
+                item.hDC,
+                rect,
+                window.px(if language { 18 } else { 40 }),
+                fill,
+            );
+        }
+        SetTextColor(item.hDC, foreground);
+        let check = id == PRIMARY
+            && matches!(window.page.get(), Page::Language | Page::Confirm)
+            && (!window.config.existing || window.config.uninstall);
+        let has_icon = check || id == CANCEL;
+        let x = if has_icon || language {
+            rect.right - window.px(21)
+        } else {
+            (rect.left + rect.right) / 2
+        };
+        let y = (rect.top + rect.bottom) / 2;
+        if has_icon {
+            let r = window.px(10);
+            rounded(
+                item.hDC,
+                RECT {
+                    left: x - r,
+                    top: y - r,
+                    right: x + r,
+                    bottom: y + r,
+                },
+                2 * r,
+                DARK,
+            );
+        }
+        if has_icon || chrome || id == BROWSE || language {
+            let pen = CreatePen(
+                PS_SOLID,
+                window.px(2).max(1),
+                if has_icon { fill } else { foreground },
+            );
             if !pen.is_null() {
                 let previous = SelectObject(item.hDC, pen);
+                let d = window.px(4);
+                let e = window.px(7);
+                let draw = |points: &[(i32, i32)]| {
+                    let (left, top) = points[0];
+                    MoveToEx(item.hDC, x + left, y + top, null_mut());
+                    for &(left, top) in &points[1..] {
+                        LineTo(item.hDC, x + left, y + top);
+                    }
+                };
                 if check {
-                    MoveToEx(item.hDC, x - unit, y, null_mut());
-                    LineTo(item.hDC, x - 1, y + unit);
-                    LineTo(item.hDC, x + unit + 2, y - unit);
+                    draw(&[(-d, 0), (-1, d), (d + 2, -d)]);
+                } else if id == MINIMIZE {
+                    draw(&[(-e, 0), (e, 0)]);
+                } else if language {
+                    draw(&[(-d, -2), (0, 2), (d, -2)]);
+                } else if id == BROWSE {
+                    draw(&[
+                        (-e, -d),
+                        (-1, -d),
+                        (2, -1),
+                        (e, -1),
+                        (e, d + 2),
+                        (-e, d + 2),
+                        (-e, -d),
+                    ]);
                 } else {
-                    MoveToEx(item.hDC, x - unit, y - unit, null_mut());
-                    LineTo(item.hDC, x + unit, y + unit);
-                    MoveToEx(item.hDC, x + unit, y - unit, null_mut());
-                    LineTo(item.hDC, x - unit, y + unit);
+                    draw(&[(-d, -d), (d, d)]);
+                    draw(&[(d, -d), (-d, d)]);
                 }
                 SelectObject(item.hDC, previous);
                 DeleteObject(pen);
             }
         }
-        DrawTextW(
-            item.hDC,
-            wide(&text(item.hwndItem)).as_ptr(),
-            -1,
-            &mut label,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
+        if !chrome && id != BROWSE {
+            let (font, alignment) = if link {
+                (window.small_font, DT_LEFT)
+            } else if language {
+                (window.font, DT_LEFT)
+            } else {
+                (window.button_font, DT_CENTER)
+            };
+            let previous = SelectObject(item.hDC, font);
+            let mut label = rect;
+            if language {
+                label.left += window.px(21);
+            }
+            DrawTextW(
+                item.hDC,
+                wide(&text(item.hwndItem)).as_ptr(),
+                -1,
+                &mut label,
+                alignment | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(item.hDC, previous);
+        }
         if item.itemState & ODS_FOCUS != 0 {
             let mut focus = rect;
-            InflateRect(&mut focus, -3, -3);
+            InflateRect(&mut focus, -4, -4);
             DrawFocusRect(item.hDC, &focus);
         }
     }
@@ -668,66 +926,92 @@ unsafe extern "system" fn window_proc(
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut bounds = RECT::default();
                 GetClientRect(hwnd, &mut bounds);
-                if paint.rcPaint.top < window.px(262) {
-                    window.art.draw(dc, bounds.right, window.px(262));
-                }
-                if paint.rcPaint.bottom > window.px(262) {
-                    bounds.top = window.px(262);
-                    FillRect(dc, &bounds, window.panel);
+                if window.page.get() != Page::Working || paint.rcPaint.top < window.px(466) {
+                    window.art.draw(dc, bounds.right, bounds.bottom);
+                    if window.config.uninstall {
+                        bounds.top = window.px(if window.page.get() == Page::Working {
+                            426
+                        } else {
+                            329
+                        });
+                        FillRect(dc, &bounds, window.panel);
+                    }
+                    if !window.config.uninstall
+                        && !window.config.existing
+                        && window.page.get() == Page::Confirm
+                    {
+                        rounded(
+                            dc,
+                            RECT {
+                                left: window.px(36),
+                                top: window.px(344),
+                                right: window.px(738),
+                                bottom: window.px(384),
+                            },
+                            window.px(18),
+                            FIELD,
+                        );
+                    }
                 }
                 if window.page.get() == Page::Working {
-                    let top = window.px(370);
-                    let bottom = window.px(380);
-                    SetDCBrushColor(dc, 0x554952);
-                    FillRect(
+                    let bar = RECT {
+                        left: window.px(34),
+                        top: window.px(472),
+                        right: window.px(740),
+                        bottom: window.px(480),
+                    };
+                    rounded(dc, bar, window.px(8), FIELD);
+                    let left = 34 + (window.started.get() % 54 * 9) as i32;
+                    rounded(
                         dc,
-                        &RECT {
-                            left: window.px(30),
-                            top,
-                            right: window.px(744),
-                            bottom,
-                        },
-                        GetStockObject(DC_BRUSH),
-                    );
-                    let left = 30 + (window.started.get() % 58 * 10) as i32;
-                    SetDCBrushColor(dc, ACCENT);
-                    FillRect(
-                        dc,
-                        &RECT {
+                        RECT {
                             left: window.px(left),
-                            top,
-                            right: window.px(left + 140),
-                            bottom,
+                            right: window.px(left + 220),
+                            ..bar
                         },
-                        GetStockObject(DC_BRUSH),
+                        window.px(8),
+                        ACCENT,
                     );
                 }
+                let size = window.px(40);
+                let frame =
+                    CreateRoundRectRgn(0, 0, bounds.right + 1, bounds.bottom + 1, size, size);
+                let outline = CreateSolidBrush(0x494745);
+                let thickness = window.px(1).max(1);
+                FrameRgn(dc, frame, outline, thickness, thickness);
+                DeleteObject(outline);
+                DeleteObject(frame);
                 EndPaint(hwnd, &paint);
+            }
+            WM_NCHITTEST => {
+                let mut point = POINT {
+                    x: lparam as i16 as i32,
+                    y: (lparam >> 16) as i16 as i32,
+                };
+                ScreenToClient(hwnd, &mut point);
+                if point.x < window.px(658) && point.y < window.px(94) {
+                    return HTCAPTION as isize;
+                }
+                return HTCLIENT as isize;
             }
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
                 SetTextColor(wparam as HDC, LIGHT);
-                SetBkColor(wparam as HDC, DARK);
-                return window.panel as isize;
+                SetBkMode(wparam as HDC, TRANSPARENT as i32);
+                return GetStockObject(HOLLOW_BRUSH) as isize;
+            }
+            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+                SetTextColor(wparam as HDC, LIGHT);
+                SetBkColor(wparam as HDC, FIELD);
+                return window.field as isize;
             }
             WM_DRAWITEM => {
-                paint_button(window, &*(lparam as *const DRAWITEMSTRUCT));
+                paint_control(window, &*(lparam as *const DRAWITEMSTRUCT));
                 return 1;
             }
             WM_COMMAND => {
                 let id = wparam as u16;
                 let event = (wparam >> 16) as u16 as u32;
-                if id == LANGUAGE && event == CBN_SELCHANGE as u32 {
-                    let index = SendMessageW(lparam as HWND, CB_GETCURSEL, 0, 0) as usize;
-                    if index < LANGUAGES.len() {
-                        window.language.set(index);
-                        let heading = window.controls.borrow().first().copied();
-                        if let Some(heading) = heading {
-                            window.set_label(heading, window.tr("Select a language to install"));
-                        }
-                        window.set_label(window.primary.get(), window.tr("Continue"));
-                        InvalidateRect(window.primary.get(), null(), 1);
-                    }
-                } else if id == DIRECTORY || id == AGREEMENT {
+                if id == DIRECTORY || id == AGREEMENT {
                     window.update_space(hwnd);
                 } else if event == BN_CLICKED
                     && let Err(error) = window.activate(hwnd, id)
@@ -773,11 +1057,14 @@ unsafe extern "system" fn window_proc(
 }
 
 pub fn run(directory: &Path, config: SetupConfig) -> Result<()> {
-    let art = Artwork::decode(if config.uninstall {
-        UNINSTALL_ART
-    } else {
-        INSTALL_ART
-    })?;
+    let art = Artwork::decode(
+        if config.uninstall {
+            UNINSTALL_ART
+        } else {
+            INSTALL_ART
+        },
+        config.uninstall,
+    )?;
     let translations = serde_json::from_str(include_str!("messages.json"))?;
     unsafe {
         SetProcessDPIAware();
@@ -836,10 +1123,15 @@ pub fn run(directory: &Path, config: SetupConfig) -> Result<()> {
             space: Cell::new(null_mut()),
             primary: Cell::new(null_mut()),
             dpi,
-            font: font(16, 400),
-            title_font: font(24, 600),
-            panel: CreateSolidBrush(DARK),
+            font: font(14, 400),
+            title_font: font(16, 550),
+            button_font: font(14, 650),
+            small_font: font(12, 400),
+            brand_font: font(25, 750),
+            field: CreateSolidBrush(FIELD),
+            panel: CreateSolidBrush(PANEL),
             started: Cell::new(0),
+            remove_games: Cell::new(false),
         };
         let class = wide("TiaSetupWindow");
         let instance = GetModuleHandleW(null());
@@ -853,7 +1145,7 @@ pub fn run(directory: &Path, config: SetupConfig) -> Result<()> {
         if RegisterClassW(&definition) == 0 {
             return Err(IoError::last_os_error()).context("Could not register the setup window");
         }
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
         let ex_style = WS_EX_CONTROLPARENT;
         let mut area = RECT {
             left: 0,
@@ -887,6 +1179,11 @@ pub fn run(directory: &Path, config: SetupConfig) -> Result<()> {
         );
         if hwnd.is_null() {
             return Err(IoError::last_os_error()).context("Could not create the setup window");
+        }
+        let round = window.px(40);
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, round, round);
+        if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
+            DeleteObject(region);
         }
         let ready = installer::encode_ini(&[("PID", &std::process::id().to_string())])?;
         let pending = directory.join("ui.pending");
