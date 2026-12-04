@@ -57,7 +57,7 @@ export function userError(error: unknown, action: ErrorAction = 'general'): stri
   if (/database.*(?:newer|requires)|latest launcher|update the launcher to continue|launcher update.*required|update.*launcher.*before/i.test(detail)) return messages.launcherUpdate
   if (/\bENOSPC\b|not enough (?:free )?(?:space|disk)|no space left/i.test(detail)) return messages.space
   if (/\bEBUSY\b|resource busy|sharing violation|file.*(?:locked|in use)/i.test(detail)) return messages.locked
-  if (/\b(?:EACCES|EPERM|EROFS)\b|not writable|unwritable|permission denied|read.only/i.test(detail)) return messages.permission
+  if (/\b(?:EACCES|EPERM|EROFS)\b|not writable|unwritable|permission denied|access (?:is )?denied|read.only/i.test(detail)) return messages.permission
   if (/\b(?:EIO|UNKNOWN)\b.*(?:open|write|read|access download file)|disk.*error/i.test(detail)) return messages.disk
   if (action === 'update' && /unable to lock database|could not lock database|database is locked|db\.lck/i.test(detail)) return 'Another system update is running. Wait for it to finish, then try again.'
   if (/database|sqlite|invalid saved|saved.*metadata|saved launcher data/i.test(detail)) return messages.storage

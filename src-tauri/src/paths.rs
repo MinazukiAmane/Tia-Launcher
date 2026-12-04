@@ -124,6 +124,23 @@ pub fn ensure_directory(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(windows)]
+pub fn check_game_write_access(root: &Path) -> Result<()> {
+    let cache = within(root, ".csore_download_tmp")?;
+    let probe = |directory| {
+        tempfile::Builder::new()
+            .prefix(".tia-write-")
+            .tempfile_in(directory)?
+            .close()
+    };
+    probe(root)?;
+    if cache.try_exists()? {
+        probe(&cache)?;
+    }
+    Ok(())
+}
+
 pub fn replace(source: &Path, target: &Path) -> Result<()> {
     for attempt in 0..6 {
         match std::fs::rename(source, target) {

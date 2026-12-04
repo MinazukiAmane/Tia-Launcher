@@ -515,6 +515,11 @@ async fn request(
                 return Ok(Value::Null);
             };
             let chosen = chosen.into_path()?;
+            #[cfg(windows)]
+            let chosen = tokio::task::spawn_blocking(move || {
+                crate::windows_game_library::resolve_selection(chosen)
+            })
+            .await??;
             let definition = game(&state)?;
             let prior = selected_dir(&state)?;
             let legacy = definition["biz"] == "csore_global"
@@ -533,6 +538,8 @@ async fn request(
                 chosen.join(definition["installFolder"].as_str().unwrap())
             };
             std::fs::create_dir_all(&directory)?;
+            #[cfg(windows)]
+            crate::paths::check_game_write_access(&directory)?;
             let directory = crate::paths::user_path(&std::fs::canonicalize(directory)?);
             let preference = preference_scope(&selected(&state)?);
             state.store.lock().unwrap().put(

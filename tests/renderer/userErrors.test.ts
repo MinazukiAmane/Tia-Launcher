@@ -18,6 +18,7 @@ describe('player-facing errors', () => {
     ["ENOSPC: no space left on device, open 'E:\\game\\secret.tmp'", 'not enough free space'],
     ["EBUSY: resource busy or locked, unlink 'C:\\Users\\Player\\status.txt'", 'used by another app'],
     ['EACCES: permission denied, open /home/player/file', 'cannot save files'],
+    ['Access is denied. (os error 5)', 'cannot save files'],
     ['another operation (install/update/repair/uninstall) is already in progress', 'Another task is still running'],
     ['download stalled (no data for 30000ms): https://example.test/private?token=secret', 'connection took too long'],
     ['downloaded file failed MD5 verification: https://example.test/private', 'incomplete or damaged'],

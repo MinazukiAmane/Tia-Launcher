@@ -36,6 +36,8 @@ pub mod startup_ack;
 pub mod package_update;
 #[cfg(windows)]
 pub mod windows_update;
+#[cfg(all(windows, any(feature = "desktop", feature = "patch-worker")))]
+pub mod windows_game_library;
 
 pub mod system_package;
 

@@ -113,6 +113,8 @@ impl Engine {
     ) -> Result<OperationResult> {
         let _operation = self.control.acquire()?;
         let result = async {
+            #[cfg(windows)]
+            paths::check_game_write_access(root)?;
             let info = self.metadata(&game.biz, false).await?;
             policy::enforce(&info.pre_download.required_client_version)?;
             let installed = self.install_state(root, game)?;

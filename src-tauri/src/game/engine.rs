@@ -777,6 +777,8 @@ impl Engine {
         game: &Definition,
         progress: Progress,
     ) -> Result<()> {
+        #[cfg(windows)]
+        paths::check_game_write_access(root)?;
         super::transaction::recover(root, &self.store)?;
         let info = self.metadata(&game.biz, false).await?;
         super::policy::enforce(&info.main.required_client_version)?;
@@ -920,6 +922,8 @@ impl Engine {
     ) -> Result<OperationResult> {
         let _operation = self.control.acquire()?;
         let result = async {
+            #[cfg(windows)]
+            paths::check_game_write_access(root)?;
             super::transaction::recover(root, &self.store)?;
             let info = self.metadata(&game.biz, false).await?;
             super::policy::enforce(&info.main.required_client_version)?;
