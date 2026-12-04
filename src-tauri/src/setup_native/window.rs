@@ -20,7 +20,10 @@ use windows_sys::Win32::{
         Threading::{OpenProcess, WaitForSingleObject},
     },
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
+        Controls::{
+            DRAWITEMSTRUCT, EM_SETLIMITTEXT, MEASUREITEMSTRUCT, ODS_DISABLED, ODS_FOCUS,
+            ODS_SELECTED, ODT_MENU,
+        },
         HiDpi::GetDpiForSystem,
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         Shell::{
@@ -44,6 +47,8 @@ const ACCENT: u32 = 0x42e5ff;
 const PRIMARY: u16 = 101;
 const CANCEL: u16 = 102;
 const LANGUAGE: u16 = 103;
+const LANGUAGE_WIDTH: i32 = WIDTH - 72;
+const LANGUAGE_ITEM_HEIGHT: i32 = 34;
 const DIRECTORY: u16 = 104;
 const BROWSE: u16 = 105;
 const AGREEMENT: u16 = 106;
@@ -166,6 +171,7 @@ struct Window {
     config: SetupConfig,
     parent: HANDLE,
     language: Cell<usize>,
+    language_expanded: Cell<bool>,
     page: Cell<Page>,
     controls: RefCell<Vec<HWND>>,
     path: Cell<HWND>,
@@ -173,6 +179,7 @@ struct Window {
     primary: Cell<HWND>,
     dpi: i32,
     font: HFONT,
+    language_fonts: [HFONT; 3],
     title_font: HFONT,
     button_font: HFONT,
     small_font: HFONT,
@@ -190,6 +197,11 @@ impl Drop for Window {
         unsafe {
             CloseHandle(self.parent);
             DeleteObject(self.font);
+            for font in self.language_fonts {
+                if !font.is_null() {
+                    DeleteObject(font);
+                }
+            }
             DeleteObject(self.title_font);
             DeleteObject(self.button_font);
             DeleteObject(self.small_font);
@@ -260,6 +272,25 @@ fn choose_folder(owner: HWND, title: &str) -> Option<PathBuf> {
 }
 
 impl Window {
+    fn language_font(&self, index: usize) -> Option<HFONT> {
+        index
+            .checked_sub(2)
+            .and_then(|slot| self.language_fonts.get(slot))
+            .copied()
+            .filter(|font| !font.is_null())
+    }
+
+    fn localized_font(&self, fallback: HFONT) -> HFONT {
+        self.language_font(self.language.get()).unwrap_or(fallback)
+    }
+
+    fn language_label(&self, index: usize) -> &'static str {
+        if (2..=4).contains(&index) && self.language_font(index).is_none() {
+            return ["Chinese (Simplified)", "Korean", "Japanese"][index - 2];
+        }
+        LANGUAGE_LABELS[index]
+    }
+
     fn tr<'a>(&'a self, label: &'a str) -> &'a str {
         self.language
             .get()
@@ -305,7 +336,10 @@ impl Window {
         };
         if !handle.is_null() {
             self.controls.borrow_mut().push(handle);
-            unsafe { SendMessageW(handle, WM_SETFONT, self.font as usize, 1) };
+            unsafe {
+                let font = self.localized_font(self.font);
+                SendMessageW(handle, WM_SETFONT, font as usize, 1);
+            }
         }
         handle
     }
@@ -366,7 +400,8 @@ impl Window {
         let mut remainder = expression;
         unsafe {
             let dc = GetDC(hwnd);
-            let previous = SelectObject(dc, self.small_font);
+            let small = self.localized_font(self.small_font);
+            let previous = SelectObject(dc, small);
             let measure = |value: &str| {
                 let wide = wide(value);
                 let mut size = windows_sys::Win32::Foundation::SIZE::default();
@@ -381,7 +416,12 @@ impl Window {
                     let width = measure(before);
                     if width > 0 {
                         let part = self.label(hwnd, before, [x, 400, width + 1, 19]);
-                        SendMessageW(part, WM_SETFONT, self.small_font as usize, 1);
+                        SendMessageW(
+                            part,
+                            WM_SETFONT,
+                            self.localized_font(self.small_font) as usize,
+                            1,
+                        );
                     }
                     x += width;
                     let width = measure(label) + 3;
@@ -391,7 +431,12 @@ impl Window {
                 }
             }
             let part = self.label(hwnd, remainder, [x, 400, measure(remainder) + 3, 19]);
-            SendMessageW(part, WM_SETFONT, self.small_font as usize, 1);
+            SendMessageW(
+                part,
+                WM_SETFONT,
+                self.localized_font(self.small_font) as usize,
+                1,
+            );
             SelectObject(dc, previous);
             ReleaseDC(hwnd, dc);
         }
@@ -442,7 +487,14 @@ impl Window {
             0,
             [36, title_y, 702, 30],
         );
-        unsafe { SendMessageW(heading, WM_SETFONT, self.title_font as usize, 1) };
+        unsafe {
+            SendMessageW(
+                heading,
+                WM_SETFONT,
+                self.localized_font(self.title_font) as usize,
+                1,
+            )
+        };
         let brand = self.label(hwnd, "Tia Launcher", [28, 24, 245, 34]);
         unsafe { SendMessageW(brand, WM_SETFONT, self.brand_font as usize, 1) };
         self.button(hwnd, MINIMIZE, "Minimize", [666, 20, 40, 40]);
@@ -455,8 +507,8 @@ impl Window {
                 self.button(
                     hwnd,
                     LANGUAGE,
-                    LANGUAGE_LABELS[self.language.get()],
-                    [36, 375, 702, 40],
+                    self.language_label(self.language.get()),
+                    [36, 375, LANGUAGE_WIDTH, 40],
                 );
                 self.tr("Continue")
             }
@@ -498,7 +550,14 @@ impl Window {
                     0,
                     [380, 320, 358, 18],
                 );
-                unsafe { SendMessageW(space, WM_SETFONT, self.small_font as usize, 1) };
+                unsafe {
+                    SendMessageW(
+                        space,
+                        WM_SETFONT,
+                        self.localized_font(self.small_font) as usize,
+                        1,
+                    )
+                };
                 self.space.set(space);
                 self.agreement(hwnd);
                 self.tr("Install")
@@ -522,7 +581,12 @@ impl Window {
                     [36, 398, 702, 20],
                 );
                 unsafe {
-                    SendMessageW(label, WM_SETFONT, self.small_font as usize, 1);
+                    SendMessageW(
+                        label,
+                        WM_SETFONT,
+                        self.localized_font(self.small_font) as usize,
+                        1,
+                    );
                 }
                 self.tr(if uninstall { "Close" } else { "Launch" })
             }
@@ -597,35 +661,65 @@ impl Window {
             if menu.is_null() {
                 return;
             }
-            for (index, label) in LANGUAGE_LABELS.iter().enumerate() {
-                let checked = if index == self.language.get() {
-                    MF_CHECKED
-                } else {
-                    MF_UNCHECKED
+            let style = MENUINFO {
+                cbSize: size_of::<MENUINFO>() as u32,
+                fMask: MIM_BACKGROUND | MIM_STYLE,
+                dwStyle: MNS_NOCHECK,
+                hbrBack: self.panel,
+                ..Default::default()
+            };
+            SetMenuInfo(menu, &style);
+            for index in 0..LANGUAGE_LABELS.len() {
+                let mut label = wide(self.language_label(index));
+                let item = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING,
+                    fType: MFT_OWNERDRAW,
+                    fState: if index == self.language.get() {
+                        MFS_CHECKED
+                    } else {
+                        MFS_UNCHECKED
+                    },
+                    wID: (index + 1) as u32,
+                    dwTypeData: label.as_mut_ptr(),
+                    ..Default::default()
                 };
-                AppendMenuW(menu, MF_STRING | checked, index + 1, wide(label).as_ptr());
+                if InsertMenuItemW(menu, index as u32, 1, &item) == 0 {
+                    DestroyMenu(menu);
+                    return;
+                }
             }
             let control = GetDlgItem(hwnd, LANGUAGE as i32);
             let mut rect = RECT::default();
             GetWindowRect(control, &mut rect);
-            let selected = TrackPopupMenu(
+            let anchor = TPMPARAMS {
+                cbSize: size_of::<TPMPARAMS>() as u32,
+                rcExclude: rect,
+            };
+            self.language_expanded.set(true);
+            InvalidateRect(control, null(), 0);
+            UpdateWindow(control);
+            let selected = TrackPopupMenuEx(
                 menu,
-                TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL,
                 rect.left,
-                rect.bottom,
-                0,
+                rect.bottom + self.px(4),
                 hwnd,
-                null(),
+                &anchor,
             );
+            self.language_expanded.set(false);
+            InvalidateRect(control, null(), 0);
             DestroyMenu(menu);
-            if selected > 0 {
-                self.language.set(selected as usize - 1);
-                let heading = self.controls.borrow().first().copied();
-                if let Some(heading) = heading {
-                    self.set_label(heading, self.tr("Select a language to install"));
-                }
-                self.set_label(control, LANGUAGE_LABELS[self.language.get()]);
-                self.set_label(self.primary.get(), self.tr("Continue"));
+            if let Some(index) = language_index(selected as u32)
+                && self.language.replace(index) != index
+            {
+                self.render(hwnd);
+                RedrawWindow(
+                    hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                );
             }
         }
     }
@@ -757,6 +851,65 @@ unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, color: u32) {
     }
 }
 
+fn language_index(item_id: u32) -> Option<usize> {
+    item_id
+        .checked_sub(1)
+        .map(|value| value as usize)
+        .filter(|&index| index < LANGUAGE_LABELS.len())
+}
+
+unsafe fn paint_language(window: &Window, item: &DRAWITEMSTRUCT) {
+    let Some(index) = language_index(item.itemID) else {
+        return;
+    };
+    unsafe {
+        let dc = item.hDC;
+        let rect = item.rcItem;
+        SetDCBrushColor(dc, PANEL);
+        FillRect(dc, &rect, GetStockObject(DC_BRUSH));
+        let active = index == window.language.get();
+        let highlighted = item.itemState & ODS_SELECTED != 0;
+        if active || highlighted {
+            let mut row = rect;
+            InflateRect(&mut row, -window.px(6), -window.px(2));
+            rounded(
+                dc,
+                row,
+                window.px(10),
+                if highlighted { 0x494647 } else { FIELD },
+            );
+        }
+        let saved = SelectObject(dc, window.language_font(index).unwrap_or(window.font));
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, LIGHT);
+        let mut label = RECT {
+            left: rect.left + window.px(20),
+            ..rect
+        };
+        DrawTextW(
+            dc,
+            wide(window.language_label(index)).as_ptr(),
+            -1,
+            &mut label,
+            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+        );
+        if active {
+            let pen = CreatePen(PS_SOLID, window.px(2).max(1), ACCENT);
+            if !pen.is_null() {
+                let previous = SelectObject(dc, pen);
+                let x = rect.right - window.px(23);
+                let y = (rect.top + rect.bottom) / 2;
+                MoveToEx(dc, x - window.px(5), y, null_mut());
+                LineTo(dc, x - window.px(1), y + window.px(3));
+                LineTo(dc, x + window.px(5), y - window.px(4));
+                SelectObject(dc, previous);
+                DeleteObject(pen);
+            }
+        }
+        SelectObject(dc, saved);
+    }
+}
+
 unsafe fn paint_control(window: &Window, item: &DRAWITEMSTRUCT) {
     unsafe {
         let rect = item.rcItem;
@@ -849,7 +1002,12 @@ unsafe fn paint_control(window: &Window, item: &DRAWITEMSTRUCT) {
                 } else if id == MINIMIZE {
                     draw(&[(-e, 0), (e, 0)]);
                 } else if language {
-                    draw(&[(-d, -2), (0, 2), (d, -2)]);
+                    let tip = if window.language_expanded.get() {
+                        -2
+                    } else {
+                        2
+                    };
+                    draw(&[(-d, -tip), (0, tip), (d, -tip)]);
                 } else if id == BROWSE {
                     draw(&[
                         (-e, -d),
@@ -870,11 +1028,11 @@ unsafe fn paint_control(window: &Window, item: &DRAWITEMSTRUCT) {
         }
         if !chrome && id != BROWSE {
             let (font, alignment) = if link {
-                (window.small_font, DT_LEFT)
+                (window.localized_font(window.small_font), DT_LEFT)
             } else if language {
-                (window.font, DT_LEFT)
+                (window.localized_font(window.font), DT_LEFT)
             } else {
-                (window.button_font, DT_CENTER)
+                (window.localized_font(window.button_font), DT_CENTER)
             };
             let previous = SelectObject(item.hDC, font);
             let mut label = rect;
@@ -1004,8 +1162,22 @@ unsafe extern "system" fn window_proc(
                 SetBkColor(wparam as HDC, FIELD);
                 return window.field as isize;
             }
+            WM_MEASUREITEM => {
+                let item = &mut *(lparam as *mut MEASUREITEMSTRUCT);
+                if item.CtlType != ODT_MENU || language_index(item.itemID).is_none() {
+                    return DefWindowProcW(hwnd, message, wparam, lparam);
+                }
+                item.itemWidth = window.px(LANGUAGE_WIDTH - 18) as u32;
+                item.itemHeight = window.px(LANGUAGE_ITEM_HEIGHT) as u32;
+                return 1;
+            }
             WM_DRAWITEM => {
-                paint_control(window, &*(lparam as *const DRAWITEMSTRUCT));
+                let item = &*(lparam as *const DRAWITEMSTRUCT);
+                if item.CtlType == ODT_MENU {
+                    paint_language(window, item);
+                } else {
+                    paint_control(window, item);
+                }
                 return 1;
             }
             WM_COMMAND => {
@@ -1053,6 +1225,65 @@ unsafe extern "system" fn window_proc(
             _ => return DefWindowProcW(hwnd, message, wparam, lparam),
         }
         0
+    }
+}
+
+fn language_fonts(dpi: i32) -> [HFONT; 3] {
+    let families = [
+        [
+            "Microsoft YaHei UI",
+            "Microsoft YaHei",
+            "Noto Sans CJK SC",
+            "SimSun",
+        ],
+        ["Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Gulim"],
+        [
+            "Yu Gothic UI",
+            "Meiryo UI",
+            "Noto Sans CJK JP",
+            "MS UI Gothic",
+        ],
+    ];
+    unsafe {
+        let dc = GetDC(null_mut());
+        if dc.is_null() {
+            return [null_mut(); 3];
+        }
+        let result = std::array::from_fn(|index| {
+            let label: Vec<_> = LANGUAGE_LABELS[index + 2].encode_utf16().collect();
+            let mut glyphs = vec![0; label.len()];
+            for name in families[index] {
+                let mut font = LOGFONTW {
+                    lfHeight: -14 * dpi / 96,
+                    lfWeight: 400,
+                    lfCharSet: DEFAULT_CHARSET,
+                    lfQuality: CLEARTYPE_QUALITY,
+                    ..Default::default()
+                };
+                let face = wide(name);
+                font.lfFaceName[..face.len()].copy_from_slice(&face);
+                let handle = CreateFontIndirectW(&font);
+                if handle.is_null() {
+                    continue;
+                }
+                let previous = SelectObject(dc, handle);
+                let count = GetGlyphIndicesW(
+                    dc,
+                    label.as_ptr(),
+                    label.len() as i32,
+                    glyphs.as_mut_ptr(),
+                    GGI_MARK_NONEXISTING_GLYPHS,
+                );
+                SelectObject(dc, previous);
+                if count == label.len() as u32 && !glyphs.contains(&u16::MAX) {
+                    return handle;
+                }
+                DeleteObject(handle);
+            }
+            null_mut()
+        });
+        ReleaseDC(null_mut(), dc);
+        result
     }
 }
 
@@ -1116,6 +1347,7 @@ pub fn run(directory: &Path, config: SetupConfig) -> Result<()> {
             art,
             translations,
             language: Cell::new(language),
+            language_expanded: Cell::new(false),
             directory: directory.to_owned(),
             page: Cell::new(page),
             controls: RefCell::new(Vec::new()),
@@ -1124,6 +1356,7 @@ pub fn run(directory: &Path, config: SetupConfig) -> Result<()> {
             primary: Cell::new(null_mut()),
             dpi,
             font: font(14, 400),
+            language_fonts: language_fonts(dpi),
             title_font: font(16, 550),
             button_font: font(14, 650),
             small_font: font(12, 400),
