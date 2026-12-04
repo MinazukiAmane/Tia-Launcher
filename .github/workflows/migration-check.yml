@@ -71,6 +71,9 @@ jobs:
       - name: Check Windows installer includes
         if: runner.os != 'macOS'
         run: node migration/installer/check-nsis-includes.mjs
+      - name: Check native setup helper
+        if: runner.os == 'Windows'
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features setup-ui --bin tia-setup
       - name: Prepare Electron migration test runtime
         run: node node_modules/electron/install.js
       - name: Configure Electron sandbox for Linux tests

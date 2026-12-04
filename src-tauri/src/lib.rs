@@ -60,5 +60,3 @@ pub mod placement;
 pub mod overlay_linux;
 
 pub mod installer;
-#[cfg(feature = "desktop")]
-pub mod installer_desktop;

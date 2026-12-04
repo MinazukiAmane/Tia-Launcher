@@ -76,12 +76,12 @@
         ${EndIf}
       ${EndIf}
     !endif
-    !insertmacro tiaEnsureWebView2
     !ifdef TIA_SETUP_EXE
       ${IfNot} ${Silent}
         !insertmacro tiaSetupBegin "install"
       ${EndIf}
     !endif
+    !insertmacro tiaEnsureWebView2
   !endif
 !macroend
 
@@ -96,15 +96,8 @@
           Quit
         ${EndIf}
       !endif
-      !insertmacro tiaWebViewVersion
-      ${If} $R7 != ""
-      ${AndIf} $R7 != "0.0.0.0"
-        IfFileExists "$INSTDIR\${PRODUCT_FILENAME}.exe" 0 tiaUninstallStandard
-        IfFileExists "$INSTDIR\WebView2Loader.dll" 0 tiaUninstallStandard
-        !insertmacro tiaSetupBegin "uninstall"
-        Call un.checkAppRunning
-      ${EndIf}
-      tiaUninstallStandard:
+      !insertmacro tiaSetupBegin "uninstall"
+      Call un.checkAppRunning
     ${EndIf}
   !endif
 !macroend

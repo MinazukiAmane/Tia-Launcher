@@ -19,6 +19,7 @@ export async function buildWindowsPackage({binary,output,version,flavor='product
  try{
   const bootstrap=join(root,'build/webview2/MicrosoftEdgeWebview2Setup.exe');await stat(bootstrap)
   await copyFile(resolve(binary),join(stage,identity.productName+'.exe'))
+  const setup=join(dirname(resolve(binary)),'tia-setup.exe');await stat(setup)
   const loader=await findWebViewLoader(dirname(resolve(binary)))
   await copyFile(loader,join(stage,'WebView2Loader.dll'))
   await copyFile(join(dirname(resolve(binary)),'tia-patch-worker.exe'),join(stage,'Tia Patcher.exe'))
@@ -38,7 +39,7 @@ export async function buildWindowsPackage({binary,output,version,flavor='product
   await collect(stage)
   const removal=ownedRemovalMacro(owned)
   const include=join(temporary,'installer.nsh')
-  await writeFile(include,`${removal}!define TIA_WEBVIEW2_SETUP "${escape(bootstrap)}"\n!define TIA_SETUP_EXE "${escape(resolve(binary))}"\n!define TIA_SETUP_LOADER "${escape(loader)}"\n!include "${escape(join(root,'build-scripts/install-scope.nsh'))}"\n`)
+  await writeFile(include,`${removal}!define TIA_WEBVIEW2_SETUP "${escape(bootstrap)}"\n!define TIA_SETUP_EXE "${escape(setup)}"\n!include "${escape(join(root,'build-scripts/install-scope.nsh'))}"\n`)
   const config={appId:identity.appId,productName:identity.productName,extraMetadata:{name:flavor==='test'?'tia-migration-test':'tia-launcher',version},directories:{output,buildResources:join(root,'build')},artifactName,electronVersion:'44.10.2',win:{target:'nsis',signAndEditExecutable:false},nsis:{include,guid,oneClick:false,perMachine:false,selectPerMachineByDefault:true,allowToChangeInstallationDirectory:true,createDesktopShortcut:'always',createStartMenuShortcut:true,deleteAppDataOnUninstall:false,runAfterFinish:flavor==='production'},publish:null}
   await build({config,targets:Platform.WINDOWS.createTarget('nsis',Arch.x64),prepackaged:stage,publish:'never'})
   return join(output,artifactName)

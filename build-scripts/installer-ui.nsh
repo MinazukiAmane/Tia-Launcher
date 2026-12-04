@@ -8,28 +8,9 @@
   InitPluginsDir
   StrCpy $tiaSetupDir "$PLUGINSDIR\TiaSetup"
   CreateDirectory "$tiaSetupDir"
-  !ifdef BUILD_UNINSTALLER
-    ClearErrors
-    CopyFiles /SILENT "$INSTDIR\${PRODUCT_FILENAME}.exe" "$tiaSetupDir\TiaSetup.exe"
-    CopyFiles /SILENT "$INSTDIR\WebView2Loader.dll" "$tiaSetupDir\WebView2Loader.dll"
-    IfErrors tiaSetupStartFailed
-  !else
-    !ifdef COMPRESS
-      SetCompress off
-    !endif
-    File /oname=$PLUGINSDIR\app-64.${COMPRESSION_METHOD} "${APP_64}"
-    !ifdef COMPRESS
-      SetCompress "${COMPRESS}"
-    !endif
-    Push $OUTDIR
-    SetOutPath "$tiaSetupDir"
-    Nsis7z::Extract "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
-    Pop $R0
-    SetOutPath $R0
-    ClearErrors
-    Rename "$tiaSetupDir\${PRODUCT_FILENAME}.exe" "$tiaSetupDir\TiaSetup.exe"
-    IfErrors tiaSetupStartFailed
-  !endif
+  ClearErrors
+  File /oname=$PLUGINSDIR\TiaSetup\TiaSetup.exe "${TIA_SETUP_EXE}"
+  IfErrors tiaSetupStartFailed
   System::Call 'kernel32::GetCurrentProcessId() i.s'
   Pop $tiaSetupParent
   StrCpy $tiaSetupRequired "0"

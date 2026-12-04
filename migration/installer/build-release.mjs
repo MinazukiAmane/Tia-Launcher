@@ -77,6 +77,7 @@ try {
     cli('build','--no-bundle','--ci',...config)
     execute('cargo',['build','--release','--manifest-path','src-tauri/Cargo.toml','--no-default-features','--features','migration-helper','--bin','tia-migration-helper'])
     execute('cargo',['build','--release','--manifest-path','src-tauri/Cargo.toml','--no-default-features','--features','windows-tools','--bin','tia-patch-worker','--bin','tia-updater'])
+    execute('cargo',['build','--release','--manifest-path','src-tauri/Cargo.toml','--no-default-features','--features','setup-ui','--bin','tia-setup'])
     migrationInstaller = await buildWindowsPackage({binary:join(root,'src-tauri/target/release/tia-launcher.exe'),output:join(root,'release/windows'),version})
     migrationInstaller = await artifact(migrationInstaller,`Tia-Launcher-${version}-win-x64.exe`,['windows-x86_64'],'latest.yml')
     helper = join(root,'src-tauri/target/release/tia-migration-helper.exe')

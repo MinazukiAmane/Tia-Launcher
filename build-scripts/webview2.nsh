@@ -22,6 +22,11 @@
         ${IfNot} ${Silent}
           MessageBox MB_OK|MB_ICONEXCLAMATION "Microsoft WebView2 could not be installed. Check your connection and run this installer again. Your game files have been kept."
         ${EndIf}
+        !ifdef TIA_SETUP_EXE
+          ${If} $tiaSetupActive == "1"
+            !insertmacro tiaSetupState "failed"
+          ${EndIf}
+        !endif
         SetErrorLevel 1
         Abort
       ${EndIf}

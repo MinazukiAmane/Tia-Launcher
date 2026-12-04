@@ -8,5 +8,5 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: { host: '127.0.0.1', port: 1420, strictPort: true },
-  build: { outDir: '../../dist', emptyOutDir: true, target: 'es2021', rollupOptions: { input: { main: resolve('src/renderer/index.html'), installer: resolve('src/renderer/installer.html') } } }
+  build: { outDir: '../../dist', emptyOutDir: true, target: 'es2021', rollupOptions: { input: { main: resolve('src/renderer/index.html') } } }
 })
