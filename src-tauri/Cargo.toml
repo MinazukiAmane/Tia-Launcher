@@ -1,6 +1,6 @@
 [package]
 name = "tia-launcher"
-version = "2.3.4"
+version = "2.3.5"
 edition = "2024"
 rust-version = "1.90"
 default-run = "tia-launcher"
@@ -31,7 +31,7 @@ required-features = ["patch-worker"]
 
 [[bin]]
 name = "tia-setup"
-path = "src/bin/setup.rs"
+path = "src/setup_native/main.rs"
 required-features = ["setup-ui"]
 
 [[bin]]

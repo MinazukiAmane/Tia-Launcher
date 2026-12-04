@@ -46,9 +46,9 @@ const TERMS: u16 = 107;
 const PRIVACY: u16 = 108;
 const REMOVE_GAMES: u16 = 109;
 const TIMER: usize = 1;
-const INSTALL_ART: &[u8] = include_bytes!("../../../../src/renderer/src/installer/librarys.webp");
+const INSTALL_ART: &[u8] = include_bytes!("../../../src/renderer/src/installer/librarys.webp");
 const UNINSTALL_ART: &[u8] =
-    include_bytes!("../../../../src/renderer/src/installer/moonlit-shadows.webp");
+    include_bytes!("../../../src/renderer/src/installer/moonlit-shadows.webp");
 const LANGUAGE_LABELS: &[&str] = &[
     "English",
     "Indonesia",

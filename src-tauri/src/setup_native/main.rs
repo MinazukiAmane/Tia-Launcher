@@ -1,7 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-#[path = "setup/window.rs"]
 mod window;
 
 #[cfg(windows)]
